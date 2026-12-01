@@ -60,6 +60,7 @@ Check for duplicate active entries if you have already imported the same World I
 
 ## Changelog
 
+- **v1.2.0:** Redesigned interface: tabs across the top, rose/mint palette in light and dark themes, person tiles with condition and pheromone values on the Status tab, time/sync/reanalysis tools grouped in a '기록 관리' (record tools) drawer, and a single filled primary button per area.
 - **v1.1.0:** Simultaneous tracking of up to 4 NPCs in multi-character bots, per-person summary rows and a USER-centred relationship table on the Status tab, per-tab person filter, broader NPC discovery (`# Name` / `등장인물 - Name` profile entries, `Name: age / sex` roster lines, `[NPC] Name — tagline` lines) with fewer false hits from guideline, template and attribute entries, and a fixed window height on wide screens.
 
 For more detailed World Info rules, see `worldinfo/[WI]Geunalui_Sajeong_v1.0.0.md`.
