@@ -946,10 +946,9 @@ function openAttr(key,fallback=false){return openKeys.has(key)||(fallback&&!clos
 function personSummaryRow(id,p,m,presence){
  const own=engineOverrides(m)?.[id]||{},canonical=canonFor(m,id)?.secondary;
  const abo=own.secondary||(['alpha','beta','omega'].includes(canonical)?canonical:'unknown');
- const bits=[({alpha:'알파',beta:'베타',omega:'오메가'})[abo]||'ABO 미설정',
-  p.cycle.enabled?cyclePhaseLabel(p.cycle.phase):cycleModeLabel(cycleMode(p)),
-  `컨디션 ${fmt(p.body.condition)}`,`페로몬 ${fmt(p.pheromone.emission)}`];
- return `<details class="abop-person-row" data-open-key="person:${html(id)}"${openAttr(`person:${id}`)}><summary><span class="abop-row-tag">${personTag(id)}</span><b class="abop-row-name">${html(p.name)}</b>${presenceBadge(id,presence)}${p.menstruation.phase==='menstruating'?'<span class="abop-menses-tag">● 월경 중</span>':''}<span class="abop-row-stats">${bits.map(html).join(' · ')}</span></summary>${personCard(id,p,m,{embedded:true})}</details>`;
+ const meta=[({alpha:'알파',beta:'베타',omega:'오메가'})[abo]||'ABO 미설정',p.cycle.enabled?cyclePhaseLabel(p.cycle.phase):cycleModeLabel(cycleMode(p))];
+ // Tile: tag + presence / name / ABO·cycle / condition·pheromone. Opening spans the full grid row.
+ return `<details class="abop-person-row" data-open-key="person:${html(id)}"${openAttr(`person:${id}`)}><summary><span class="abop-row-head"><span class="abop-row-tag">${personTag(id)}</span>${presenceBadge(id,presence)}${p.menstruation.phase==='menstruating'?'<span class="abop-menses-tag">● 월경 중</span>':''}</span><b class="abop-row-name">${html(p.name)}</b><span class="abop-row-stats">${meta.map(html).join(' · ')}</span><span class="abop-row-nums"><span>컨디션<b>${fmt(p.body.condition)}</b></span><span class="abop-num-p">페로몬<b>${fmt(p.pheromone.emission)}</b></span></span></summary>${personCard(id,p,m,{embedded:true})}</details>`;
 }
 function relationshipTable(m,view){
  const chat=S().chat||[],tr=view.tr;
@@ -961,7 +960,7 @@ function relationshipTable(m,view){
  const exposureCell=r=>{const parts=[r.exposures.userCarries?`${html(userName)} 쪽 ${r.exposures.userCarries}건`:'',r.exposures.npcCarries?`${html(r.name)} 쪽 ${r.exposures.npcCarries}건`:''].filter(Boolean);return parts.join('<br>')||'—';};
  const pregnancyCell=r=>blocked?'<span class="abop-muted">기능 꺼짐</span>':!r.pregnancy.length?'—':hide?'●●●● (숨김)':r.pregnancy.map(x=>`${html(nameOf(x.carrier))} · ${html(pregnancyLabel(x.status))}`).join('<br>');
  const lastCell=r=>{const e=r.lastShared;if(!e)return '—';return `${Math.floor(e.at/24)}일 차 · ${html(eventHiddenByPrivacy(e.kind,m.config)?'비공개 상태 사건':eventKindLabel(e.kind))}${r.sharedCount>1?` <small>(총 ${r.sharedCount}건)</small>`:''}`;};
- return `<section class="abop-frame abop-relations"><header>◈ USER 기준 관계표 <small>${html(userName)} ↔ 각 NPC</small></header>
+ return `<section class="abop-frame abop-relations"><header>USER 기준 관계표 <small>${html(userName)} ↔ 각 NPC</small></header>
  <div class="abop-table-wrap"><table class="abop-reltable"><thead><tr><th scope="col">인물</th><th scope="col">장면</th><th scope="col">각인</th><th scope="col">임신 가능 사건</th><th scope="col">임신</th><th scope="col">최근 공동 사건</th></tr></thead><tbody>
  ${rows.map(r=>`<tr><th scope="row">${html(r.name)}</th><td data-label="장면">${PRESENCE_LABEL[r.presence]||'—'}</td><td data-label="각인">${r.bond?`${html(nameOf(r.bond.alpha))} → ${html(nameOf(r.bond.omega))}`:'—'}</td><td data-label="임신 가능 사건">${exposureCell(r)}</td><td data-label="임신">${pregnancyCell(r)}</td><td data-label="최근 공동 사건">${lastCell(r)}</td></tr>`).join('')}
  </tbody></table></div>
@@ -970,8 +969,8 @@ function relationshipTable(m,view){
 function renderStatusV2(m,people){
  const view=v2View(m,people),npcCount=view.rosterIds.length;
  const rows=view.people.map(([id,p])=>personSummaryRow(id,p,m,view.presence)).join('');
- return `<section class="abop-frame abop-summary"><header>◈ 추적 인물 <small>USER 1 · NPC ${npcCount}/${ROSTER_LIMIT}</small></header>
- <p class="abop-muted">줄을 누르면 성별·ABO·주기·기초 상태값을 바꿀 수 있는 카드가 열립니다.</p>${rows}</section>
+ return `<section class="abop-frame abop-summary"><header>추적 인물 <small>USER 1 · NPC ${npcCount}/${ROSTER_LIMIT}</small></header>
+ <div class="abop-tiles">${rows}</div><p class="abop-muted">인물을 누르면 성별·ABO·주기·기초 상태값을 고치는 카드가 열립니다.</p></section>
  ${relationshipTable(m,view)}
  <details class="abop-roster-manage" data-open-key="roster"${openAttr('roster',npcCount===0)}><summary>명단 관리 · NPC 찾기·추가·빼기·초기 설정 대상</summary>${renderNpcTarget()}</details>
  `;
@@ -1018,15 +1017,17 @@ function selectedSection(){
 function renderTimelineFrame(m){
  return `<section class="abop-frame"><header>◈ 서사 시간 · 사건</header><p class="abop-meta">${Math.floor(state.clockHours/24)}일 차 · ${fmt(state.clockHours%24)}시간 / 기록 ${state.events.length}건</p>
   <div class="abop-actions"><button data-action="registerBondNpc" ${multiV2(m)?'disabled title="동시 추적에서는 명단에 추가하세요"':''}>각인 NPC 등록</button><button data-action="manualBond">각인 / 각인 상실 기록</button></div>
+  ${state.alerts.slice(-3).map(x=>displayAlertKo(x,m.config.hideTruth===true)).filter(Boolean).map(x=>`<p class="abop-note">${html(x)}</p>`).join('')}
+  <details><summary>최근 사건</summary>${state.events.slice(-14).reverse().map(e=>`<div class="abop-line">${Math.floor(e.at/24)}일 차 · ${html(eventHiddenByPrivacy(e.kind,m.config)?'비공개 상태 사건':eventSummaryKo(e))}</div>`).join('')||'기록 없음'}</details></section>
+  <details class="abop-tools" data-open-key="tools"${openAttr('tools',!!(timeSyncPreview||historyStatePreview||working))}><summary>기록 관리 · 시간 적용·동기화·재분석</summary>
+  <div class="abop-actions"><input id="abop-hours" type="number" min="0" step="1" placeholder="진행 시간(h)" aria-label="진행 시간"/><button data-action="advance" class="abop-primary">시간 적용</button><button data-action="rebuild">다시 계산</button></div>
   <div class="abop-actions"><button data-action="previewTimeSync" ${working?'disabled':''}>기존 채팅 시간 동기화</button></div>
-  <p class="abop-muted">수동 실행 · 숫자형/자연어 시간 경과 및 주기 시작 기록 검색 · 불명확한 시간은 적용 제외 · 적용 전 미리보기</p>
+  <p class="abop-muted">숫자·자연어로 적힌 시간 경과와 주기 시작을 찾습니다. 불명확한 시간은 빼고, 적용 전에 미리 보여 줍니다.</p>
   ${renderTimeSyncPreview(m)}
   <div class="abop-actions"><button data-action="previewHistoryState" ${working?'disabled':''}>기존 채팅 상태 재분석</button>${working?'<button data-action="cancelHistoryScan">재분석 중단</button>':''}</div>
-  <p class="abop-muted">수동 실행 · 과거 메시지를 오래된 순서로 AI 분석(추가 API 비용 가능) · 중복 제거 · 승인 전에는 현재 상태에 적용하지 않음</p>
+  <p class="abop-muted">과거 메시지를 오래된 순서로 AI 분석합니다(추가 API 비용 가능). 고른 항목만 적용합니다.</p>
   ${renderHistoryStatePreview(m)}
-  <div class="abop-actions"><input id="abop-hours" type="number" min="0" step="1" placeholder="진행 시간(h)" aria-label="진행 시간"/><button data-action="advance">시간 적용</button><button data-action="rebuild">다시 계산</button></div>
-  ${state.alerts.slice(-3).map(x=>displayAlertKo(x,m.config.hideTruth===true)).filter(Boolean).map(x=>`<p class="abop-note">${html(x)}</p>`).join('')}
-  <details><summary>최근 사건</summary>${state.events.slice(-14).reverse().map(e=>`<div class="abop-line">${Math.floor(e.at/24)}일 차 · ${html(eventHiddenByPrivacy(e.kind,m.config)?'비공개 상태 사건':eventSummaryKo(e))}</div>`).join('')||'기록 없음'}</details></section>`;
+  </details>`;
 }
 function renderSettingsTab(m){
  const shared=sharedAnalysisSettings();
@@ -1117,7 +1118,7 @@ function render(){
  const m=meta(false);
  const theme=m?.config?.uiTheme||'auto';
  root.dataset.theme=theme==='light'||theme==='dark'?theme:(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches?'dark':'light');
- root.innerHTML=`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ABO TRACKER</small></strong><span class="abop-version">v1.1.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
+ root.innerHTML=`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ON THAT DAY</small></strong><span class="abop-version">v1.1.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
  <div class="abop-shell"><nav class="abop-nav">${[['status','상태','▦'],['setup','초기 설정','◈'],['cycles','주기','◷'],['fertility','임신','✦'],['preferences','취향','♥'],['scenes','장면','▣'],['settings','설정','⚙']].map(([id,label,icon])=>`<button data-tab="${id}" class="${tab===id?'selected':''}"><span>${icon}</span><small>${label}</small></button>`).join('')}</nav>
  <main class="abop-main"><div class="abop-subhead"><span>◈ ${({'status':'상태','setup':'초기 설정','cycles':'주기','fertility':'임신','preferences':'취향','scenes':'장면','settings':'설정'}[tab]||tab.toUpperCase())} / ${html(S()?.chatId?'현재 채팅':'채팅 없음')}</span><span class="abop-dot">● ${working?'분석 중':'준비됨'}</span></div>${selectedSection()}</main></div><footer class="abop-statusbar" id="abop-statusline" role="status" aria-live="polite">${html(status)}</footer></div>`;
  const scrollArea=root.querySelector('.abop-main');if(scrollArea)scrollArea.scrollTop=previousScroll;
