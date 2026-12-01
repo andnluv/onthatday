@@ -99,3 +99,25 @@ export function appendHistorySelections({ledger,npcLedger,multiNpc=false,persona
 export function countHistoryStateEvents(ledger,npcLedger={}){
  return [...Object.values(ledger||{}),...Object.values(npcLedger||{})].reduce((n,r)=>n+(r?.events||[]).filter(e=>String(e.id||'').startsWith(HISTORY_STATE_PREFIX)).length,0);
 }
+
+/* ---- Multi-NPC (schema v2): one unified ledger, events already carry npc:ID. ---- */
+export const MULTI_HISTORY_TARGET='multi';
+export function buildMultiHistoryCandidates(sources,results,multiLedger={},personaId=''){
+ return buildHistoryCandidates(sources,results,multiLedger,{},false,personaId);
+}
+export function appendMultiHistorySelections({ledger,personaId,config,candidates,selectedIds}){
+ return appendHistorySelections({ledger,npcLedger:{},multiNpc:false,personaId,targetId:MULTI_HISTORY_TARGET,config,candidates,selectedIds});
+}
+/* Presence from a history scan is added only where a message has none yet (additions only). */
+export function applyHistoryPresence(ledger,sources,results,personaId){
+ let applied=0;
+ for(const src of sources){
+  const res=results[src.key];
+  if(src.speaker!=='char'||!res||res.error||!Array.isArray(res.present))continue;
+  const old=ledger[src.key];
+  if(old&&(Array.isArray(old.present)||(old.personaId&&old.personaId!==personaId)))continue;
+  ledger[src.key]={...(old||{events:[],manual:[]}),personaId,present:[...new Set(res.present)],presenceSource:res.presenceSource||'model',at:old?.at||Date.now()};
+  applied++;
+ }
+ return applied;
+}

@@ -1,7 +1,8 @@
 import {recoverHistoryTime,applyHistorySync,syncedHistoryEventCount} from './time-sync.mjs';
-import {collectHistorySources,historySnapshot,buildHistoryCandidates,appendHistorySelections,countHistoryStateEvents,matchingRecordedEvents,eventIdentity} from './history-state.mjs';
+import {collectHistorySources,historySnapshot,buildHistoryCandidates,appendHistorySelections,countHistoryStateEvents,matchingRecordedEvents,eventIdentity,buildMultiHistoryCandidates,appendMultiHistorySelections,applyHistoryPresence} from './history-state.mjs';
 import {DEFAULT_CONFIG, VERSION,hash,uniqKey,sortedRecords,replay,inferExplicit,formatPrompt,cycleDisplay,cycleForecast,cycleMode,bondEffects,bondSeparationStress,effectivePheromoneResponse,pressureScore,clamp,pregnancyBlocked} from './core.mjs';
-import {ANALYZER_SYSTEM,parseModelOutput,buildAnalyzerUserPrompt,bondStateSummary} from './analyzer.mjs';
+import {ANALYZER_SYSTEM,parseModelOutput,buildAnalyzerUserPrompt,bondStateSummary,analyzerSystem,parseModelResult,buildMultiAnalyzerUserPrompt} from './analyzer.mjs';
+import {ROSTER_LIMIT,personIdForTarget,targetIdForPerson,upgradeTracking,addToRoster,removeFromRoster,buildMultiCanon,buildMultiOverrides,multiRecords,presenceCandidates,analyzerPeople,multiExistingState,unverifiedSceneEvents,scenePresence,isMultiV2,trackingKey,rosterPersonIds,isTrackedPerson,multiAnalysisRecord,appendManualRecord} from './multi-npc.mjs';
 import {PROFILE_SYSTEM,PROFILE_FIELDS,SetupJsonFormatError,normalizeSetupProposal,completeInitialIdentityProposal,alignInitialPhysiologyProposal,missingInitialSecondaryRoles,mergeSelectedPreferences,anatomyChoices,anatomyDefault} from './profile.mjs';
 import {user_avatar} from '/scripts/personas.js';
 import {ConnectionManagerRequestService} from '/scripts/extensions/shared.js';
@@ -19,6 +20,7 @@ import {mountExtensionLaunchers} from './menu-launcher.mjs';
 import {BUNDLED_WORLDINFO_DRUG_CATALOG} from './worldinfo-drug-catalog.mjs';
 import {PREFERENCE_LOCALIZATION_SYSTEM,localizationItems,localizationPrompt,parseLocalizationOutput} from './preference-localization.mjs';
 import {POSTPROCESS_SCOPES,DEFAULT_POSTPROCESS,normalizedPostprocessSettings,displayCacheText,collectDisplayCandidates,choosePostprocessCandidates,postprocessKey,ruleDisplayText,batchPostprocess,postprocessPrompt,parsePostprocessReply,DISPLAY_POSTPROCESS_SYSTEM} from './display-postprocess.mjs';
+import {FILTER_ALL,normalizeFilter,filterPeople,orderPeople,presenceOf,sceneOrder,windowsFor,relationshipRows} from './multi-npc-view.mjs';
 import {sceneHasDetails,hasUsableScene,hasSceneHistory} from './scene-visibility.mjs';
 import {openingMenstruationEvidence} from './menstruation-evidence.mjs';
 import {RESETTABLE_FIELDS,resetProfileChoices} from './profile-reset.mjs';
@@ -30,6 +32,8 @@ let timeSyncPreview=null,historyStatePreview=null,historyScanCancelled=false;
 let postprocessBusy=false,postprocessCancel=false,postprocessPending=false;
 const autoPostprocessFailures=new Set();
 let sessionApiKey=''; // Never serialized or persisted. Cleared on page reload.
+// Stage 3b view state (per page, not saved): person filter and which summary rows are open.
+let personFilter='all',personFilterChat='',openKeys=new Set(),closedKeys=new Set();
 let npcCandidates=[], npcScanChatId='', npcSearch='', npcReviewEntries=[], npcScanStats=null, npcPreviewId='', npcAiBatchOffset=0;
 const html=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const el=(id)=>document.getElementById(id);
@@ -55,8 +59,11 @@ function displayAlertKo(message,hideTruth=false){
  return raw;
 }
 function eventHiddenByPrivacy(kind,config){return config?.hideTruth===true&&['exposure','pregnancy_reveal','pregnancy_end','delivery'].includes(kind);}
+// Registered/rostered NPC person IDs show the person's name instead of the raw ID.
+function personLabel(id){return id==='char'||id==='user'?personRoleLabel(id):state?.people?.[id]?.name||personRoleLabel(id);}
+function personTag(id){return id==='char'?'CHAR':id==='user'?'USER':'NPC';}
 function eventSummaryKo(e){
- const person=personRoleLabel(e.person);
+ const person=personLabel(e.person);
  const kind=e.kind==='vital_observation'?'신체·페로몬 상태 변화':localizedText('events','shared','kind',String(e.kind||''),eventKindLabel(e.kind));
  if(e.kind==='time_advance'&&Number.isFinite(e.hours))return `${kind} · ${fmt(e.hours)}시간`;
  return e.person?`${person} · ${kind}`:kind;
@@ -169,7 +176,7 @@ function localizedSceneSummary(scene,role){
  return [...new Set(pieces.filter(Boolean))].join(' · ')||'세부 내용 없음';
 }
 function postprocessMatches(m,origin){
- return S()?.chatId===origin.chatId&&meta(false)===m&&m.userPersonaIdentity===origin.persona&&selectedNpcId(m)===origin.target;
+ return S()?.chatId===origin.chatId&&meta(false)===m&&m.userPersonaIdentity===origin.persona&&trackKey(m)===origin.target;
 }
 async function runDisplayPostprocess({automatic=false}={}){
  if(postprocessBusy){if(automatic)postprocessPending=true;return;}
@@ -186,7 +193,7 @@ async function runDisplayPostprocess({automatic=false}={}){
  // The explicit button uses consecutive batches; auto-mode only considers the latest state.
  if(!list.length){if(!automatic)setStatus('한국어로 정리할 새 항목이 없습니다.');return;}
  if(!automatic&&!window.confirm(`현재 표시에서 한국어 후처리가 필요한 ${list.length}개 항목을 AI로 정리할까요? 추가 API 호출과 비용이 발생할 수 있습니다. 원본 기록은 변경되지 않습니다.`))return;
- const origin={chatId:S().chatId,persona:m.userPersonaIdentity,target:selectedNpcId(m)};
+ const origin={chatId:S().chatId,persona:m.userPersonaIdentity,target:trackKey(m)};
  const connection=settings.connection==='same'?null:settings.connection==='current'?'':settings.connection;
  const batches=batchPostprocess(list);
  postprocessBusy=true;postprocessCancel=false;
@@ -236,11 +243,21 @@ function npcTracking(m){
  if(!m.npcTracking)m.npcTracking={mode:'single',activeId:MAIN_TARGET,targets:{},ledgers:{},pending:{}};
  return m.npcTracking;
 }
+// In v2 simultaneous tracking, activeId is only the initial-setup target; the tracked
+// people are the roster. Async results are checked against trackKey(), not activeId.
 function selectedNpcId(m){const t=npcTracking(m);return t.mode==='multi'?t.activeId:MAIN_TARGET;}
+function multiV2(m){return !!m&&isMultiV2(npcTracking(m));}
+function trackKey(m){return trackingKey(npcTracking(m),selectedNpcId(m));}
+// Engine view (replay/injection). Single and v1 modes: identical to effectiveCanon/Overrides.
+function engineCanon(m){if(!multiV2(m))return effectiveCanon(m);const t=npcTracking(m);return buildMultiCanon(m.canon.user,t.targets,t.roster);}
+function engineOverrides(m){if(!multiV2(m))return effectiveOverrides(m);const t=npcTracking(m);return buildMultiOverrides(m.overrides.user,t.targets,t.roster);}
+function canonFor(m,id){const c=engineCanon(m);return c?.[id]||c?.npcs?.[id]||null;}
+// Roles accepted from panel buttons: char/user, or user + rostered npc:ID in v2.
+function trackedRole(m,role){return multiV2(m)?isTrackedPerson(npcTracking(m),role):['char','user'].includes(role);}
 function selectedNpc(m){const id=selectedNpcId(m);return id===MAIN_TARGET?null:npcTracking(m).targets[id]||null;}
 function effectiveCanon(m){const t=selectedNpc(m);return t?{char:npcCanon(t),user:m.canon.user}:m.canon;}
 function effectiveOverrides(m){const t=selectedNpc(m);return t?{char:t.overrides||{},user:m.overrides.user||{}}:m.overrides;}
-function currentRoleOverrides(m,role){if(role==='char'){const t=selectedNpc(m);if(t)return t.overrides??={};}m.overrides[role]??={};return m.overrides[role];}
+function currentRoleOverrides(m,role){if(multiV2(m)&&/^npc:/.test(String(role))){const t=npcTracking(m),id=targetIdForPerson(role,t.targets);if(id)return t.targets[id].overrides??={};}if(role==='char'){const t=selectedNpc(m);if(t)return t.overrides??={};}m.overrides[role]??={};return m.overrides[role];}
 function currentCharLedger(m){const t=selectedNpc(m);return t?(npcTracking(m).ledgers[t.id]??={}):m.ledger;}
 function clearProposalOnTargetChange(m,nextId){
  const t=npcTracking(m),current=selectedNpcId(m);
@@ -248,7 +265,7 @@ function clearProposalOnTargetChange(m,nextId){
  t.activeId=nextId;
  m.initialProposal=t.pending[nextId]||null;
 }
-function currentNpcReady(m){return npcTracking(m).mode!=='multi'||!!selectedNpc(m);}
+function currentNpcReady(m){if(multiV2(m))return rosterPersonIds(npcTracking(m)).length>0;return npcTracking(m).mode!=='multi'||!!selectedNpc(m);}
 async function readWorldBook(name){
  const res=await fetch('/api/worldinfo/get',{method:'POST',headers:getRequestHeaders(),body:JSON.stringify({name}),cache:'no-cache'});
  if(!res.ok)throw new Error(`${name}: HTTP ${res.status}`);
@@ -315,6 +332,13 @@ async function switchNpc(targetId){
  clearProposalOnTargetChange(m,targetId);t.mode=targetId===MAIN_TARGET?'single':'multi';
  await persist();refresh();setStatus(targetId===MAIN_TARGET?'단일 캐릭터 추적으로 전환 완료':`CHAR 추적 대상: ${t.targets[targetId].name}`);
 }
+async function addRosterTarget(m,id){
+ const t=npcTracking(m);
+ if(working)return setStatus('진행 중인 분석이 끝난 뒤 변경하세요');
+ try{t.roster=addToRoster(t.roster,id,t.targets);}catch(err){await persist();refresh();return setStatus(`${err.message} (NPC 정보는 저장됨)`);}
+ if(!t.targets[t.activeId])clearProposalOnTargetChange(m,id);
+ await persist();refresh();setStatus(`동시 추적 명단에 추가: ${t.targets[id].name} · ${rosterPersonIds(t).length}/${ROSTER_LIMIT}명`);
+}
 function renderNpcTarget(){
  const m=meta(false);if(!m)return '';
  const t=npcTracking(m),active=selectedNpc(m),candidateOptions=npcCandidates.filter(x=>npcSearch&&!(x.name.toLowerCase().includes(npcSearch.toLowerCase())||(x.sources||[x.source]).some(source=>source.toLowerCase().includes(npcSearch.toLowerCase())))?false:true);
@@ -323,21 +347,26 @@ function renderNpcTarget(){
  // Preserve existing saved target IDs; collapse duplicate discovery hits only in the selector.
  const options=mergeNpcCandidates(registered,candidateOptions);
  const preview=options.find(x=>x.id===npcPreviewId)||null;
- return `<section class="abop-frame abop-npc"><header>◇ CHAR · 추적 대상 <small>USER 페르소나는 유지</small></header>
+ const v2=isMultiV2(t),roster=(t.roster||[]).filter(id=>t.targets[id]);
+ const current=v2?`<div class="abop-roster"><p class="abop-muted">동시 추적 명단 <b>${roster.length}/${ROSTER_LIMIT}명</b> · USER와의 관계만 추적합니다. 장면에 나온 인물은 분석 모델이 응답마다 확인합니다.</p>
+ ${roster.map(id=>{const n=t.targets[id];return `<div class="abop-line abop-roster-row"><b>${html(n.name)}</b> <small>${html(n.source||'직접 추가')}${t.activeId===id?' · 초기 설정 대상':''}</small><span class="abop-actions"><button type="button" data-action="setupTarget" data-target="${html(id)}" ${t.activeId===id?'disabled':''}>초기 설정</button><button type="button" data-action="rosterRemove" data-target="${html(id)}">명단에서 빼기</button></span></div>`;}).join('')||'<p class="abop-muted">명단이 비어 있습니다. 아래에서 NPC를 찾아 추가하세요.</p>'}</div>`
+  :`<p class="abop-muted">현재 대상: <b>${html(active?.name||'선택되지 않음')}</b> ${active?`· ${html(active.source||'')}`:''}</p>`;
+ const upgrade=t.mode==='multi'&&!v2?`<div class="abop-npc-upgrade"><p><b>여러 NPC 동시 추적 (최대 ${ROSTER_LIMIT}명)</b></p><p class="abop-muted">누르기 전까지는 지금처럼 1명만 추적합니다. 전환하면 NPC별로 따로 쌓인 기록을 하나로 합치고(원래 기록은 백업으로 보존), 응답마다 등장 인물을 한 번에 분석합니다.</p><button type="button" data-action="upgradeMulti" ${working?'disabled':''}>동시 추적으로 전환</button></div>`:'';
+ return `<section class="abop-frame abop-npc"><header>◇ ${v2?'NPC · 동시 추적':'CHAR · 추적 대상'} <small>USER 페르소나는 유지</small></header>
  <p class="abop-muted">다인·세계관 봇에서는 {{char}}가 서술자일 수 있습니다. NPC를 직접 지정하면 해당 인물의 설정과 사건만 CHAR로 관리합니다.</p>
  <div class="abop-actions"><button type="button" data-action="singleNpc" ${t.mode==='single'?'disabled':''}>일반 캐릭터</button><button type="button" data-action="multiNpc" ${t.mode==='multi'?'disabled':''}>다인 봇</button></div>
- ${t.mode==='multi'?`<div class="abop-npc-controls"><p class="abop-muted">현재 대상: <b>${html(active?.name||'선택되지 않음')}</b> ${active?`· ${html(active.source||'')}`:''}</p>
+ ${upgrade}${t.mode==='multi'?`<div class="abop-npc-controls">${current}
  <div class="abop-actions"><button type="button" data-action="scanNPCs" ${working?'disabled':''}>1차 · NPC 찾기</button><button type="button" data-action="scanNPCsAI" ${working||npcScanChatId!==S().chatId||!npcReviewEntries.length?'disabled':''}>2차 · AI 보조 탐색</button></div>
  <p class="abop-muted">${npcScanChatId===S().chatId?`NPC 후보 ${npcCandidates.length}명 · 검토 가능 항목 ${npcReviewEntries.length}개 / 전체 ${npcScanStats?.entryCount||0}개`:'검색 전'} · AI 보조 탐색은 수동 실행이며 추가 API 비용이 발생할 수 있습니다. AI 후보는 원문 근거를 확인한 후 선택하세요.</p>
  <label class="abop-fieldlabel">이름 검색<input type="search" id="abop-npc-search" data-npc-search value="${html(npcSearch)}" placeholder="이름 또는 월드 인포 이름" /></label>
  <label class="abop-fieldlabel">검색/저장된 인물<select id="abop-npc-select"><option value="">NPC 선택…</option>${options.map(x=>`<option value="${html(x.id)}" ${(npcPreviewId||active?.id)===x.id?'selected':''}>${html(x.name)} · ${html(x.source||'직접 추가')}${x.sources?.length>1?` (+${x.sources.length-1}개 출처)`:''}${t.targets[x.id]?' · 저장됨':x.needsReview?' · AI 후보(확인 필요)':''}</option>`).join('')}</select></label>
  ${preview?`<details class="abop-advanced"><summary>선택한 후보 정보 확인${preview.needsReview?' · AI 보조 후보':''}</summary><p class="abop-muted">원본: ${html((preview.sources?.length?preview.sources:[preview.source]).join(' / '))} · 선택하기 전 내용 확인 가능</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow-y:auto">${html(String(preview.card||'').slice(0,2200))}</pre></details>`:''}
- <div class="abop-actions"><button type="button" class="abop-primary" data-action="selectNpc">이 NPC 추적</button></div>
+ <div class="abop-actions"><button type="button" class="abop-primary" data-action="selectNpc">${v2?'명단에 추가':'이 NPC 추적'}</button></div>
  <details><summary>＋ NPC 직접 추가</summary><label class="abop-fieldlabel">이름<input id="abop-npc-name" maxlength="100" placeholder="캐릭터 이름" /></label>
  <label class="abop-fieldlabel">다른 이름·호칭 (쉼표로 구분)<input id="abop-npc-aliases" placeholder="영문명, 별명" /></label>
  <label class="abop-fieldlabel">프로필 설명 (선택)<textarea id="abop-npc-description" rows="6" placeholder="월드 인포에 없거나 직접 수정하고 싶은 설정을 입력하세요"></textarea></label>
- <button type="button" data-action="addNpc">NPC 추가하고 추적</button></details></div>`:''}
- <p class="abop-muted">현재 채팅의 메타데이터에 NPC별 설정·분석 기록을 저장합니다. 월드 인포 원본은 수정하지 않습니다. 한 번에 선택한 NPC 1명만 추적하며, 여러 상대의 임신·관계 사건을 합산하는 기능은 아직 지원하지 않습니다.</p></section>`;
+ <button type="button" data-action="addNpc">${v2?'NPC 추가하고 명단에 넣기':'NPC 추가하고 추적'}</button></details></div>`:''}
+ <p class="abop-muted">현재 채팅의 메타데이터에 NPC별 설정·분석 기록을 저장합니다. 월드 인포 원본은 수정하지 않습니다. ${v2?`명단의 NPC ${ROSTER_LIMIT}명까지 USER와의 임신·각인 사건을 함께 계산합니다. NPC끼리의 관계는 기록하지 않습니다.`:'한 번에 선택한 NPC 1명만 추적하며, 여러 상대의 임신·관계 사건을 합산하는 기능은 아직 지원하지 않습니다.'}</p></section>`;
 }
 async function persist(){try{if(typeof S().saveMetadata!=='function')throw new Error('SillyTavern 메타데이터 저장 기능이 없습니다');await S().saveMetadata();return true;}catch(e){console.warn('[그날의 사정] Metadata saving failed',e);setStatus('저장 실패: 개발자 콘솔 확인');return false;}}
 function readCanon(){
@@ -375,6 +404,11 @@ function setStatus(s){status=redactErrorSecrets(s);const node=el('abop-statuslin
 function branchState(){
  const m=meta(false);if(!m)return null;
  const chat=S().chat||[];
+ if(multiV2(m)){
+  // v2: narrator excluded, rostered NPCs + USER from the unified ledger.
+  const tr=npcTracking(m);
+  return replay(m.seed,engineCanon(m),m.config||DEFAULT_CONFIG,multiRecords(chat,tr.multiLedger||{},tr.roster,m.userPersonaIdentity),engineOverrides(m));
+ }
  const t=selectedNpc(m);
  const rows=t?combineNpcRecords(chat,m.ledger||{},currentCharLedger(m),m.userPersonaIdentity):filterRowsByPersona(sortedRecords(chat,m.ledger||{}),m.userPersonaIdentity);
  const canon=effectiveCanon(m);
@@ -389,7 +423,10 @@ function updatePrompt(){
  try{
   const c=S();if(typeof c.setExtensionPrompt!=='function')return;
   const m=meta(false);
-  const body=state&&m?.config?.enabled&&m?.config?.injectState&&currentNpcReady(m)?formatPrompt(state,false):'';
+  const v2=multiV2(m),t=v2?npcTracking(m):null;
+  // v2: NPCs outside the latest analyzed scene get one continuity line (null = unknown → everyone in full).
+  const focus=v2?scenePresence(c.chat||[],t.multiLedger||{},t.roster,m.userPersonaIdentity):null;
+  const body=state&&m?.config?.enabled&&m?.config?.injectState&&currentNpcReady(m)?formatPrompt(state,false,{focus}):'';
   c.setExtensionPrompt(PROMPT,body,0,0,false,0);
  }catch(e){console.warn('[그날의 사정] prompt injection unavailable',e);}
 }
@@ -434,7 +471,8 @@ async function analyzeLatest({force=false}={}){
  const m=meta();syncCanon();const src=sourceForCurrent();if(!m||!src)return setStatus('분석할 CHAR 메시지가 없습니다');
  if(!m.config.enabled)return setStatus('확장이 비활성화됨');
  if(!force&&!m.config.autoAnalyze)return;
- if(!currentNpcReady(m))return setStatus('먼저 CHAR 추적 NPC를 선택하세요');
+ if(!currentNpcReady(m))return setStatus(multiV2(m)?'먼저 동시 추적 명단에 NPC를 추가하세요':'먼저 CHAR 추적 NPC를 선택하세요');
+ if(multiV2(m))return analyzeLatestMulti(m,src,force);
  const originTarget=selectedNpcId(m), ledger=currentCharLedger(m);
  if(ledger[src.key]?.analyzed&&ledger[src.key]?.personaId===m.userPersonaIdentity&&!force)return;
  const originChat=S().chatId, originKey=src.key, originPersona=m.userPersonaIdentity;
@@ -481,6 +519,43 @@ async function analyzeLatest({force=false}={}){
   setStatus(`분석 완료 · 확인된 사건 ${events.length}건${heldBonds.length?` · 각인 후보 ${heldBonds.length}건 보류(근거 불충분 — 실제 각인이면 '각인 / 각인 상실 기록'으로 직접 기록)`:''}`);refresh();analyzeSucceeded=true;
  }catch(e){console.error('[그날의 사정] generation error',e);setStatus(`분석 실패: ${e.message||'모델/API 연결 확인'}`);}finally{working=false;render();if(analyzeSucceeded)void runDisplayPostprocess({automatic:true});}
 }
+// Output headroom for one call that covers up to four NPCs + USER (stage 2 left 2200 unverified).
+const MULTI_ANALYSIS_TOKENS=2800, MULTI_HISTORY_TOKENS=3000;
+function multiPromptInput(m,src,existingState){
+ const t=npcTracking(m),people=analyzerPeople(t.targets,t.roster);
+ const candidates=presenceCandidates(`${src.userText}\n${src.assistantText}`,t.targets,t.roster);
+ return {people,roster:people.map(p=>p.id),candidates,prompt:buildMultiAnalyzerUserPrompt({people,candidates,narratorCard:m.canon.char?.card||'',
+  userName:m.canon.user?.name,userPersona:m.canon.user?.card,userText:src.userText,assistantText:src.assistantText,existingState})};
+}
+/** v2: one call analyzes USER + every rostered NPC and confirms who is in the scene. */
+async function analyzeLatestMulti(m,src,force){
+ const t=npcTracking(m),ledger=t.multiLedger??={};
+ if(ledger[src.key]?.analyzed&&ledger[src.key]?.personaId===m.userPersonaIdentity&&!force)return;
+ const originChat=S().chatId,originKey=src.key,originPersona=m.userPersonaIdentity,originTrack=trackKey(m);
+ let analyzeSucceeded=false;
+ working=true;setStatus('별도 모델로 등장 인물 사건 분석 중…');render();
+ try{
+  const last=branchState();
+  const input=multiPromptInput(m,src,multiExistingState(last,m.config.asymmetricBond));
+  const reply=await analysisRequest(analyzerSystem({multi:true}),input.prompt,analysisTokens(MULTI_ANALYSIS_TOKENS));
+  syncCanon();
+  if(S().chatId!==originChat||meta(false)!==m||m.userPersonaIdentity!==originPersona||trackKey(m)!==originTrack||sourceForCurrent()?.key!==originKey){setStatus('채팅/페르소나/명단/응답 변경으로 분석 결과 폐기');return;}
+  const parseDiag=[];
+  const result=parseModelResult(reply,src.userText,src.assistantText,parseDiag,{roster:input.roster,candidates:input.candidates});
+  const events=result.events.map((e,i)=>({...e,id:eventIDFor(originKey,i),sceneId:e.sceneId||originKey,...(e.kind==='bond'?{allowMultipleAtCreation:m.config.asymmetricBond===true}:{})}));
+  // Every rostered NPC (present or not) and USER without a fresh scene event is marked unverified.
+  events.push(...unverifiedSceneEvents(events,t.roster,{hasUserText:!!src.userText.trim(),idFor:n=>eventIDFor(originKey,n),sceneId:originKey}));
+  const existing=ledger[originKey]||{};
+  if(existing.personaId&&existing.personaId!==originPersona){setStatus('이 응답은 이전 USER 페르소나의 기록입니다. 새 응답에서 다시 분석하세요.');return;}
+  ledger[originKey]=multiAnalysisRecord(existing,events,{present:result.present,presenceSource:result.presenceSource,personaId:originPersona});
+  if(!await persist())throw new Error('분석 결과 저장 실패');
+  const heldBonds=parseDiag.filter(d=>d.kind==='bond');
+  if(heldBonds.length)console.debug('[그날의 사정] 각인 후보 보류',heldBonds);
+  const names=result.present.map(id=>last?.people?.[id]?.name||id);
+  setStatus(`분석 완료 · 확인된 사건 ${result.events.length}건 · 장면 등장 ${names.join(', ')||'없음'}${result.presenceSource==='candidates'?' (이름 일치로 추정)':''}${heldBonds.length?` · 각인 후보 ${heldBonds.length}건 보류`:''}`);
+  refresh();analyzeSucceeded=true;
+ }catch(e){console.error('[그날의 사정] generation error',e);setStatus(`분석 실패: ${e.message||'모델/API 연결 확인'}`);}finally{working=false;render();if(analyzeSucceeded)void runDisplayPostprocess({automatic:true});}
+}
 /** An opt-in, never-auto-applied, chronological historical scan.
  * All model responses remain in memory until an explicit preview confirmation. */
 function matchingHistoryExists(ledger,npcLedger,multi,item){
@@ -491,7 +566,8 @@ async function previewHistoryState(){
  if(working)return;
  const m=meta();syncCanon();
  if(!m?.config?.enabled)return setStatus('확장을 활성화한 뒤 재분석할 수 있습니다');
- if(!currentNpcReady(m))return setStatus('먼저 CHAR 추적 NPC를 선택하세요');
+ if(!currentNpcReady(m))return setStatus(multiV2(m)?'먼저 동시 추적 명단에 NPC를 추가하세요':'먼저 CHAR 추적 NPC를 선택하세요');
+ if(multiV2(m))return previewHistoryStateMulti(m);
  const c=S(),target=selectedNpcId(m),personaId=m.userPersonaIdentity;
  const chat=c.chat||[],sources=collectHistorySources(chat);
  if(!sources.length)return setStatus('재분석할 기존 대화 메시지가 없습니다');
@@ -546,9 +622,63 @@ async function previewHistoryState(){
  }catch(err){historyStatePreview=null;setStatus(`재분석 결과 미적용: ${err.message}`);}
  finally{working=false;historyScanCancelled=false;render();}
 }
+/** v2 historical scan: unified ledger, one call per message for USER + roster, presence kept for injection. */
+async function previewHistoryStateMulti(m){
+ const c=S(),t=npcTracking(m),personaId=m.userPersonaIdentity,track=trackKey(m);
+ const chat=c.chat||[],sources=collectHistorySources(chat);
+ if(!sources.length)return setStatus('재분석할 기존 대화 메시지가 없습니다');
+ if(!window.confirm(`기존 메시지 ${sources.length}개를 순서대로 AI에 전송해 명단의 ${rosterPersonIds(t).length}명과 USER를 함께 재분석합니다. 분석 요청마다 API 비용이 발생할 수 있습니다. 기존 기록은 이 단계에서 변경하지 않습니다. 시작할까요?`))return;
+ const chatId=c.chatId,fingerprint=historySnapshot(chat),canonFingerprint=JSON.stringify(engineCanon(m)),bondMode=m.config.asymmetricBond===true;
+ const existing=structuredClone(t.multiLedger||{});
+ const changed=()=>S().chatId!==chatId||historySnapshot(S().chat||[])!==fingerprint||meta(false)!==m||m.userPersonaIdentity!==personaId||trackKey(m)!==track||JSON.stringify(engineCanon(m))!==canonFingerprint;
+ const results={};
+ historyStatePreview=null;historyScanCancelled=false;
+ working=true;setStatus(`과거 기록 재분석 중 · 0/${sources.length}개`);render();
+ try{
+  for(let i=0;i<sources.length;i++){
+   if(historyScanCancelled)throw new Error('사용자가 분석을 취소했습니다');
+   if(changed())throw new Error('채팅·메시지·페르소나·명단이 변경되어 분석을 중단했습니다');
+   const src=sources[i];
+   try{
+    // Do not feed future messages into the historical state context.
+    const earlierChat=chat.slice(0,src.index);
+    const cand=buildMultiHistoryCandidates(sources.slice(0,i),results,existing,personaId);
+    const temp=structuredClone(existing);
+    appendMultiHistorySelections({ledger:temp,personaId,config:m.config,candidates:cand.pending,selectedIds:new Set(cand.pending.map(item=>`${item.key}#${item.ordinal}`))});
+    const prior=replay(m.seed,engineCanon(m),m.config||DEFAULT_CONFIG,multiRecords(earlierChat,temp,t.roster,personaId),engineOverrides(m));
+    const input=multiPromptInput(m,src,multiExistingState(prior,m.config.asymmetricBond));
+    const raw=await analysisRequest(analyzerSystem({multi:true}),input.prompt,analysisTokens(MULTI_HISTORY_TOKENS));
+    // An invalid JSON reply is a failed scan, not a confirmed zero-event message.
+    const envelope=String(raw||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
+    const decoded=JSON.parse(envelope.slice(envelope.indexOf('{'),envelope.lastIndexOf('}')+1));
+    if(!Array.isArray(decoded?.events))throw new Error('모델이 events 배열을 반환하지 않았습니다');
+    const parsed=parseModelResult(raw,src.userText,src.assistantText,null,{roster:input.roster,candidates:input.candidates});
+    const events=parsed.events.map(e=>{
+     if(src.userKey&&e.evidence&&src.userText.includes(e.evidence)&&(e.person==='user'||e.kind==='time_advance'||!src.assistantText.includes(e.evidence)))
+      return {...e,__sourceKey:src.userKey,__sourceIndex:src.userIndex};
+     return e;
+    });
+    results[src.key]={events,present:parsed.present,presenceSource:parsed.presenceSource,capped:decoded.events.length>=12};
+   }catch(err){
+    results[src.key]={error:String(err?.message||err).slice(0,200)};
+    console.warn('[그날의 사정] Historical message analysis failed',src.index+1,err);
+   }
+   setStatus(`과거 기록 재분석 중 · ${i+1}/${sources.length}개 · 취소 가능`);
+   if(i%3===2||i===sources.length-1)render();
+  }
+  if(historyScanCancelled)throw new Error('사용자가 분석을 취소했습니다');
+  if(changed())throw new Error('채팅·페르소나·명단이 변경돼 분석 결과를 폐기했습니다');
+  const reviewed=buildMultiHistoryCandidates(sources,results,existing,personaId);
+  const presence=sources.filter(src=>src.speaker==='char'&&Array.isArray(results[src.key]?.present)&&!Array.isArray(existing[src.key]?.present)).length;
+  historyStatePreview={chatId,fingerprint,canonFingerprint,bondMode,personaId,target:track,multi:true,sources,results,presence,reviewed,total:sources.length,capped:Object.values(results).filter(r=>r.capped).length,createdAt:new Date().toISOString()};
+  setStatus(`재분석 완료 · 신규 후보 ${reviewed.pending.length}건 / 기존 중복 ${reviewed.duplicates.length}건 / 실패 ${reviewed.errors.length}개 · 적용 전 검토`);
+ }catch(err){historyStatePreview=null;setStatus(`재분석 결과 미적용: ${err.message}`);}
+ finally{working=false;historyScanCancelled=false;render();}
+}
 async function initialProfileAnalyze(){
  const m=meta();syncCanon();if(!m||working)return;
  if(!currentNpcReady(m))return setStatus('먼저 CHAR 추적 NPC를 선택하세요');
+ if(multiV2(m)&&!selectedNpc(m))return setStatus('초기 설정할 NPC를 먼저 고르세요');
  const targetId=selectedNpcId(m);
  working=true;tab='setup';setStatus('CHAR·USER 프로필 제안 생성 중…');render();
  const chatId=S().chatId, originalPersona=m.userPersonaIdentity;
@@ -711,16 +841,23 @@ function projectedHistoryStateHtml(m,selectedIds){
  try{
   const preview=historyStatePreview;
   if(!preview||!state)return '<p class="abop-muted">예상 상태를 계산할 수 없습니다.</p>';
-  const target=selectedNpcId(m),multi=target!==MAIN_TARGET;
-  const shared=structuredClone(m.ledger||{}),npc=multi?structuredClone(currentCharLedger(m)):{};
+  const target=selectedNpcId(m),multi=target!==MAIN_TARGET,v2=multiV2(m);
   const selected=preview.reviewed.pending.filter(x=>selectedIds.has(`${x.key}#${x.ordinal}`));
-  const count=appendHistorySelections({ledger:shared,npcLedger:npc,multiNpc:multi,personaId:m.userPersonaIdentity,
-   targetId:target,config:m.config,candidates:selected,selectedIds});
-  const chat=S().chat||[],rows=multi?combineNpcRecords(chat,shared,npc,m.userPersonaIdentity):filterRowsByPersona(sortedRecords(chat,shared),m.userPersonaIdentity);
-  const next=replay(m.seed,effectiveCanon(m),m.config||DEFAULT_CONFIG,rows,effectiveOverrides(m));
+  const chat=S().chat||[];let count,rows;
+  if(v2){
+   const tr=npcTracking(m),unified=structuredClone(tr.multiLedger||{});
+   count=appendMultiHistorySelections({ledger:unified,personaId:m.userPersonaIdentity,config:m.config,candidates:selected,selectedIds});
+   rows=multiRecords(chat,unified,tr.roster,m.userPersonaIdentity);
+  }else{
+   const shared=structuredClone(m.ledger||{}),npc=multi?structuredClone(currentCharLedger(m)):{};
+   count=appendHistorySelections({ledger:shared,npcLedger:npc,multiNpc:multi,personaId:m.userPersonaIdentity,
+    targetId:target,config:m.config,candidates:selected,selectedIds});
+   rows=multi?combineNpcRecords(chat,shared,npc,m.userPersonaIdentity):filterRowsByPersona(sortedRecords(chat,shared),m.userPersonaIdentity);
+  }
+  const next=replay(m.seed,engineCanon(m),m.config||DEFAULT_CONFIG,rows,engineOverrides(m));
   const parts=Object.entries(state.people).map(([id,person])=>{
    const after=next.people[id];if(!after)return '';
-   return `${id.toUpperCase()} 컨디션 ${fmt(person.body.condition)} → ${fmt(after.body.condition)}, 페로몬 ${fmt(person.pheromone.emission)} → ${fmt(after.pheromone.emission)}`;
+   return `${v2?person.name:id.toUpperCase()} 컨디션 ${fmt(person.body.condition)} → ${fmt(after.body.condition)}, 페로몬 ${fmt(person.pheromone.emission)} → ${fmt(after.pheromone.emission)}`;
   });
   return `<p class="abop-muted">선택한 신규 사건 ${count}건 적용 시 예상: 서사 시간 ${fmt(state.clockHours)} → ${fmt(next.clockHours)}시간</p><p class="abop-muted">${parts.map(html).join('<br>')}</p>`;
  }catch(e){return `<p class="abop-muted">예상 수치 계산 실패: ${html(e.message)}</p>`;}
@@ -729,12 +866,12 @@ function renderHistoryStatePreview(m){
  const saved=m.historyStateReviewInfo;
  const last=saved?`<p class="abop-muted">마지막 재분석 적용: ${html(saved.appliedAt||'알 수 없음')} · ${Number(saved.count)||0}건</p>`:'';
  const p=historyStatePreview;
- if(!p||p.chatId!==S().chatId||p.target!==selectedNpcId(m)||p.personaId!==m.userPersonaIdentity)return last;
+ if(!p||p.chatId!==S().chatId||p.target!==trackKey(m)||p.personaId!==m.userPersonaIdentity)return last;
  const {pending,duplicates,errors}=p.reviewed,hideTruth=m.config.hideTruth===true;
- const label=e=>`${e.person?`${personRoleLabel(e.person)} · `:''}${e.kind==='vital_observation'?'신체·페로몬 변화':eventKindLabel(e.kind)}${e.kind==='time_advance'&&Number.isFinite(e.hours)?` · +${fmt(e.hours)}시간`:''}`;
+ const label=e=>`${e.person?`${personLabel(e.person)} · `:''}${e.kind==='vital_observation'?'신체·페로몬 변화':eventKindLabel(e.kind)}${e.kind==='time_advance'&&Number.isFinite(e.hours)?` · +${fmt(e.hours)}시간`:''}`;
  const concealed=e=>hideTruth&&['exposure','pregnancy_reveal','pregnancy_end','delivery'].includes(e.kind);
  return `<section class="abop-frame"><header>기존 채팅 상태 재분석 · 미리보기</header>
- <p>검색한 메시지 ${p.total}개 · 신규 후보 ${pending.length}건 · 기존 기록 중복 ${duplicates.length}건 · 분석 실패 ${errors.length}개 · 이전 재분석 기록 ${countHistoryStateEvents(m.ledger,selectedNpcId(m)===MAIN_TARGET?{}:currentCharLedger(m))}건</p>
+ <p>검색한 메시지 ${p.total}개 · 신규 후보 ${pending.length}건 · 기존 기록 중복 ${duplicates.length}건 · 분석 실패 ${errors.length}개 · 이전 재분석 기록 ${multiV2(m)?countHistoryStateEvents(npcTracking(m).multiLedger||{},{}):countHistoryStateEvents(m.ledger,selectedNpcId(m)===MAIN_TARGET?{}:currentCharLedger(m))}건${p.multi?` · 장면 등장 정보 추가 ${p.presence||0}개 메시지`:''}</p>
  ${p.capped?`<p class="abop-muted">일부 메시지 ${p.capped}개에서 분석기 출력 최대 12건에 도달했습니다. 모든 사건이 추출됐다고 보장할 수 없습니다.</p>`:''}
  <p class="abop-muted">기본값은 신규 후보만 선택됩니다. 시간 동기화·수동 기록·기존 사건은 삭제하거나 덮어쓰지 않습니다. 원문에 명시되지 않은 시간을 턴 수로 계산하지 않습니다.</p>
  <div id="abop-history-projection">${projectedHistoryStateHtml(m,new Set(pending.map(x=>`${x.key}#${x.ordinal}`)))}</div>
@@ -742,7 +879,7 @@ function renderHistoryStatePreview(m){
  ${duplicates.length?`<p class="abop-muted">이미 기록된 사건 ${duplicates.length}건은 중복 적용에서 제외했습니다.</p>`:''}
  ${errors.slice(0,12).map(x=>`<p class="abop-muted">분석 제외 · 메시지 ${x.index+1}: ${html(x.message)}</p>`).join('')}
  ${errors.length>12?`<p class="abop-muted">그 외 분석 실패 ${errors.length-12}개</p>`:''}
- <div class="abop-actions"><button data-action="applyHistoryState" ${pending.length?'':'disabled'}>선택한 사건만 적용</button><button data-action="cancelHistoryState">결과 폐기</button></div></section>${last}`;
+ <div class="abop-actions"><button data-action="applyHistoryState" ${pending.length||(p.multi&&p.presence)?'':'disabled'}>선택한 사건만 적용</button><button data-action="cancelHistoryState">결과 폐기</button></div></section>${last}`;
 }
 function renderTimeSyncPreview(m){
  const saved=m.timeSyncInfo;
@@ -776,22 +913,111 @@ function renderCurrentScene(person,role){
  return hasUsableScene(person)?`<div class="abop-scene-details">${sceneDetailRows(person.scene,role)}</div>`:'<p class="abop-muted">확인된 자세·접촉 정보가 없습니다.</p>';
 }
 function renderSceneTab(people){
- const char=people.find(([id])=>id==='char')?.[1];
  const user=people.find(([id])=>id==='user')?.[1];
- const primary=char?`<section class="abop-frame abop-scene-primary"><header>CHAR · 현재 장면</header><div class="abop-title">${html(char.name)}</div>${renderCurrentScene(char,'char')}${renderSceneHistory(char,'char')}</section>`:'';
+ // Single/v1 only (v2 uses renderSceneTabV2): CHAR is the primary scene.
+ const primaries=people.filter(([id])=>id==='char');
+ const primary=primaries.map(([id,p])=>`<section class="abop-frame abop-scene-primary"><header>${personTag(id)} · 현재 장면</header><div class="abop-title">${html(p.name)}</div>${renderCurrentScene(p,id)}${renderSceneHistory(p,id)}</section>`).join('');
  // Avoid an equally-sized empty USER card. Do not invent USER scene evidence
  // from the assistant's narration; the event parser protects USER agency.
  const supplemental=user&&(hasUsableScene(user)||hasSceneHistory(user))?`<details class="abop-frame abop-scene-user"><summary>USER · ${html(user.name)} · 장면 기록 보기</summary>${hasUsableScene(user)?`<div class="abop-scene-details">${sceneDetailRows(user.scene,'user')}</div>`:''}${renderSceneHistory(user,'user')}</details>`:'';
  return `<div class="abop-scenes-char-first">${primary}${supplemental}</div>`;
 }
+/* ---- Stage 3b: v2 simultaneous-tracking layout ---- */
+// Shared per-render view: USER first then roster order, latest scene presence, active filter.
+function v2View(m,people){
+ const tr=npcTracking(m),rosterIds=rosterPersonIds(tr);
+ const presence=scenePresence(S().chat||[],tr.multiLedger||{},tr.roster,m.userPersonaIdentity);
+ const ordered=orderPeople(people,rosterIds);
+ if(personFilterChat!==S().chatId){personFilterChat=S().chatId;personFilter=FILTER_ALL;openKeys=new Set();closedKeys=new Set();}
+ personFilter=normalizeFilter(personFilter,ordered.map(([id])=>id));
+ return {tr,rosterIds,presence,people:ordered,filter:personFilter};
+}
+const PRESENCE_LABEL={in:'장면 등장',out:'장면 밖',unknown:'등장 미확인',user:''};
+function presenceBadge(id,presence){
+ const k=presenceOf(id,presence);
+ return k==='user'?'':`<span class="abop-presence abop-presence-${k}">${PRESENCE_LABEL[k]}</span>`;
+}
+function personFilterBar(view){
+ const chip=(id,label)=>`<button type="button" data-action="personFilter" data-target="${html(id)}" class="abop-chip${view.filter===id?' selected':''}" aria-pressed="${view.filter===id}">${label}</button>`;
+ return `<div class="abop-filterbar" role="group" aria-label="인물 필터">${chip(FILTER_ALL,'전원')}${view.people.map(([id,p])=>chip(id,`${id==='user'?'USER · ':''}${html(p.name)}`)).join('')}</div>`;
+}
+function openAttr(key,fallback=false){return openKeys.has(key)||(fallback&&!closedKeys.has(key))?' open':'';}
+// One collapsed line per person; the full editable card opens below it.
+function personSummaryRow(id,p,m,presence){
+ const own=engineOverrides(m)?.[id]||{},canonical=canonFor(m,id)?.secondary;
+ const abo=own.secondary||(['alpha','beta','omega'].includes(canonical)?canonical:'unknown');
+ const bits=[({alpha:'알파',beta:'베타',omega:'오메가'})[abo]||'ABO 미설정',
+  p.cycle.enabled?cyclePhaseLabel(p.cycle.phase):cycleModeLabel(cycleMode(p)),
+  `컨디션 ${fmt(p.body.condition)}`,`페로몬 ${fmt(p.pheromone.emission)}`];
+ return `<details class="abop-person-row" data-open-key="person:${html(id)}"${openAttr(`person:${id}`)}><summary><span class="abop-row-tag">${personTag(id)}</span><b class="abop-row-name">${html(p.name)}</b>${presenceBadge(id,presence)}${p.menstruation.phase==='menstruating'?'<span class="abop-menses-tag">● 월경 중</span>':''}<span class="abop-row-stats">${bits.map(html).join(' · ')}</span></summary>${personCard(id,p,m,{embedded:true})}</details>`;
+}
+function relationshipTable(m,view){
+ const chat=S().chat||[],tr=view.tr;
+ const rawEvents=multiRecords(chat,tr.multiLedger||{},tr.roster,m.userPersonaIdentity).flatMap(r=>r.events);
+ const rows=relationshipRows(state,view.rosterIds,{presence:view.presence,rawEvents});
+ if(!rows.length)return '<section class="abop-frame"><header>◈ USER 기준 관계표</header><p class="abop-muted">명단에 NPC가 없습니다.</p></section>';
+ const hide=m.config.hideTruth===true,blocked=pregnancyBlocked(m.config),userName=state.people.user?.name||'USER';
+ const nameOf=id=>id==='user'?userName:state.people[id]?.name||id;
+ const exposureCell=r=>{const parts=[r.exposures.userCarries?`${html(userName)} 쪽 ${r.exposures.userCarries}건`:'',r.exposures.npcCarries?`${html(r.name)} 쪽 ${r.exposures.npcCarries}건`:''].filter(Boolean);return parts.join('<br>')||'—';};
+ const pregnancyCell=r=>blocked?'<span class="abop-muted">기능 꺼짐</span>':!r.pregnancy.length?'—':hide?'●●●● (숨김)':r.pregnancy.map(x=>`${html(nameOf(x.carrier))} · ${html(pregnancyLabel(x.status))}`).join('<br>');
+ const lastCell=r=>{const e=r.lastShared;if(!e)return '—';return `${Math.floor(e.at/24)}일 차 · ${html(eventHiddenByPrivacy(e.kind,m.config)?'비공개 상태 사건':eventKindLabel(e.kind))}${r.sharedCount>1?` <small>(총 ${r.sharedCount}건)</small>`:''}`;};
+ return `<section class="abop-frame abop-relations"><header>◈ USER 기준 관계표 <small>${html(userName)} ↔ 각 NPC</small></header>
+ <div class="abop-table-wrap"><table class="abop-reltable"><thead><tr><th scope="col">인물</th><th scope="col">장면</th><th scope="col">각인</th><th scope="col">임신 가능 사건</th><th scope="col">임신</th><th scope="col">최근 공동 사건</th></tr></thead><tbody>
+ ${rows.map(r=>`<tr><th scope="row">${html(r.name)}</th><td data-label="장면">${PRESENCE_LABEL[r.presence]||'—'}</td><td data-label="각인">${r.bond?`${html(nameOf(r.bond.alpha))} → ${html(nameOf(r.bond.omega))}`:'—'}</td><td data-label="임신 가능 사건">${exposureCell(r)}</td><td data-label="임신">${pregnancyCell(r)}</td><td data-label="최근 공동 사건">${lastCell(r)}</td></tr>`).join('')}
+ </tbody></table></div>
+ <p class="abop-muted">USER와 명단 NPC 사이 기록만 셉니다. NPC끼리의 관계는 기록하지 않습니다. 장면은 가장 최근에 분석된 응답 기준입니다.${hide?' 임신 결과는 설정에 따라 숨깁니다.':''}</p></section>`;
+}
+function renderStatusV2(m,people){
+ const view=v2View(m,people),npcCount=view.rosterIds.length;
+ const rows=view.people.map(([id,p])=>personSummaryRow(id,p,m,view.presence)).join('');
+ return `<section class="abop-frame abop-summary"><header>◈ 추적 인물 <small>USER 1 · NPC ${npcCount}/${ROSTER_LIMIT}</small></header>
+ <p class="abop-muted">줄을 누르면 성별·ABO·주기·기초 상태값을 바꿀 수 있는 카드가 열립니다.</p>${rows}</section>
+ ${relationshipTable(m,view)}
+ <details class="abop-roster-manage" data-open-key="roster"${openAttr('roster',npcCount===0)}><summary>명단 관리 · NPC 찾기·추가·빼기·초기 설정 대상</summary>${renderNpcTarget()}</details>
+ `;
+}
+// v2 scenes: present NPCs first, each with a presence badge; USER below when it has a scene.
+function renderSceneTabV2(view){
+ const entries=filterPeople(sceneOrder(view.people,view.presence,view.rosterIds),view.filter);
+ const npcs=entries.filter(([id])=>id!=='user'),user=entries.find(([id])=>id==='user')?.[1];
+ const npcHtml=npcs.map(([id,p])=>`<section class="abop-frame abop-scene-primary"><header>NPC · 현재 장면 ${presenceBadge(id,view.presence)}</header><div class="abop-title">${html(p.name)}</div>${renderCurrentScene(p,id)}${renderSceneHistory(p,id)}</section>`).join('');
+ const userHtml=user?(hasUsableScene(user)||hasSceneHistory(user)?`<section class="abop-frame abop-scene-user"><header>USER · 장면 기록</header><div class="abop-title">${html(user.name)}</div>${hasUsableScene(user)?`<div class="abop-scene-details">${sceneDetailRows(user.scene,'user')}</div>`:''}${renderSceneHistory(user,'user')}</section>`:view.filter==='user'?'<section class="abop-frame"><p class="abop-muted">USER의 확인된 장면 기록이 없습니다.</p></section>':''):'';
+ return `<div class="abop-scenes-char-first">${npcHtml}${userHtml}</div>`;
+}
 function selectedSection(){
  const m=meta(false);if(!state||!m)return `<p class="abop-muted">채팅을 연 뒤 사용할 수 있습니다.</p>`;
  const people=Object.entries(state.people);
- if(!currentNpcReady(m)&&tab!=='settings')return renderNpcTarget()+'<section class="abop-frame"><p class="abop-muted">다인 봇 모드에서는 추적할 NPC를 먼저 선택해 주세요. 선택하기 전에는 내레이터를 CHAR로 분석하지 않습니다.</p></section>';
- if(tab==='setup')return renderSetup();
- if(tab==='status')return `${renderNpcTarget()}<div class="abop-people">${people.map(([id,p])=>personCard(id,p,m)).join('')}</div>
-  <section class="abop-frame"><header>◈ 서사 시간 · 사건</header><p class="abop-meta">${Math.floor(state.clockHours/24)}일 차 · ${fmt(state.clockHours%24)}시간 / 기록 ${state.events.length}건</p>
-  <div class="abop-actions"><button data-action="registerBondNpc">각인 NPC 등록</button><button data-action="manualBond">각인 / 각인 상실 기록</button></div>
+ if(!currentNpcReady(m)&&tab!=='settings')return renderNpcTarget()+`<section class="abop-frame"><p class="abop-muted">${multiV2(m)?'동시 추적 명단에 NPC를 1명 이상 추가해 주세요.':'다인 봇 모드에서는 추적할 NPC를 먼저 선택해 주세요.'} 선택하기 전에는 내레이터를 CHAR로 분석하지 않습니다.</p></section>`;
+ if(tab==='setup'){
+  if(!multiV2(m))return renderSetup();
+  // v2: the setup proposal still works on one NPC (CHAR slot) + USER at a time.
+  const t=npcTracking(m),roster=(t.roster||[]).filter(id=>t.targets[id]);
+  const picker=`<section class="abop-frame"><header>◇ 초기 설정 대상 NPC</header><p class="abop-muted">초기 프로필 제안은 NPC 1명과 USER를 함께 분석합니다. 아래 화면의 CHAR는 선택한 NPC입니다.</p><div class="abop-actions">${roster.map(id=>`<button type="button" data-action="setupTarget" data-target="${html(id)}" ${t.activeId===id?'disabled':''}>${html(t.targets[id].name)}</button>`).join('')}</div></section>`;
+  return picker+(selectedNpc(m)?renderSetup():'<section class="abop-frame"><p class="abop-muted">초기 설정할 NPC를 고르세요.</p></section>');
+ }
+ if(tab==='status'){
+  const timeline=renderTimelineFrame(m);
+  return multiV2(m)?renderStatusV2(m,people)+timeline:`${renderNpcTarget()}<div class="abop-people">${people.map(([id,p])=>personCard(id,p,m)).join('')}</div>
+  ${timeline}`;
+ }
+ const v2=multiV2(m),view=v2?v2View(m,people):null;
+ const shown=v2?filterPeople(view.people,view.filter):people,filterBar=v2?personFilterBar(view):'';
+ if(tab==='cycles')return `${filterBar}<div class="abop-people">${shown.map(([id,p])=>`<section class="abop-frame"><header>${personTag(id)} · ${p.cycle.enabled?'주기 현황':p.menstruation.enabled?'월경 현황 · 약물':`${cycleModeLabel(cycleMode(p))} · 약물`}</header><p class="abop-title">${html(p.name)}</p>${cycleOverview(p,state.clockHours,state.seed,m.config.hideTruth===true)}<div class="abop-actions"><button data-action="recordMenstruationStart" data-role="${id}" ${!p.menstruation.enabled?'disabled':''}>월경 시작 기록</button><button data-action="recordMenstruationEnd" data-role="${id}" ${cycleForecast(p,state.clockHours,state.seed).menstruationStatus!=='active'?'disabled':''}>월경 종료 기록</button></div><p class="abop-muted">실제로 이야기에서 확인된 시점에만 기록하세요. 도입부의 명시적 월경은 시작 상태로 자동 반영됩니다.</p>
+ <details><summary>약물 · 부작용 · 내성</summary><p class="abop-muted">복용 ${p.medication.length}건 · 부작용 기록 ${p.adverse.length}건</p>
+ ${(p.adverse||[]).slice(-4).map(x=>`<div class="abop-line">${html(drugLabel(x.drug))} · ${html((x.symptoms||[x.type||'기타']).map(adverseLabel).join(', '))}${Number.isFinite(x.until)&&x.until<state.clockHours?' (경과)':''}</div>`).join('')||'<p class="abop-muted">부작용 기록 없음</p>'}
+ <p class="abop-muted">내성: ${html(Object.entries(p.tolerance||{}).map(([k,v])=>`${drugLabel(k)} ${v}`).join(' · ')||'기록 없음')}</p>
+ <div class="abop-actions"><select id="abop-drug-${id}" aria-label="${id} 약물 종류">${[['oral_suppressant','경구 억제제'],['long_suppressant','장기 억제제'],['emergency_suppressant','응급 억제제'],['scent_blocker','페로몬 차단제'],['oral_contraceptive','일반 피임약'],['emergency_contraceptive','응급 피임약'],['symptom_inducer','증상 유도제'],['cycle_inducer','주기 유도제'],['unlicensed_mixture','비승인 혼합약물']].map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}</select>
+ <select id="abop-drug-mode-${id}" aria-label="${id} 사용 방식"><option value="normal">정상 사용</option><option value="misuse">오남용</option><option value="unlicensed">비승인 사용</option></select>
+ <button data-action="recordMedication" data-role="${id}">확인된 복용 기록</button></div>
+ <p class="abop-muted">실제로 복용한 것으로 확인된 사건만 기록하세요. 자동 분석에서 이미 기록한 복용은 중복 입력하지 마세요. 발생 확률과 증상은 가상의 세계관 규칙에 따라 결정됩니다.</p></details></section>`).join('')}</div>`;
+ if(tab==='fertility')return `${m.config.noPregnancyEver===true?'<section class="abop-frame"><header>임신 절대 불가 세계관</header><p>이 채팅에서는 어떤 경우에도 임신이 일어나지 않으며, 이 규칙이 RP에 항상 주입됩니다. 기록은 삭제되지 않으며 설정을 끄면 기존 사건도 재계산됩니다.</p></section>':pregnancyBlocked(m.config)?'<section class="abop-frame"><header>임신 기능 OFF</header><p>임신 판정 및 RP 주입이 비활성화되어 있습니다. 기록은 삭제되지 않으며 다시 켜면 기존 사건도 재계산됩니다.</p></section>':''}${filterBar}<div class="abop-people">${shown.map(([id,p])=>`<section class="abop-frame"><header>${personTag(id)} · 실제 신체 상태</header><div class="abop-title">${html(p.name)}</div><p>임신 상태: <b>${m.config.hideTruth?'●●●● (스포일러 숨김)':html(pregnancyLabel(p.pregnancy.status))}</b></p><p>인지 상태: ${html(pregnancyLabel(p.awareness.pregnancy))}</p><p>출산 예정: ${p.pregnancy.dueAt===null?'—':`${Math.floor(p.pregnancy.dueAt/24)}일 차 · ${fmt(p.pregnancy.dueAt%24)}시간`}</p><p>결합: ${html((p.bondPartners||[]).map(pid=>state.people[pid]?.name||pid).join(', ')||'없음')}</p></section>`).join('')}</div><section class="abop-frame"><header>◈ 가임·임신 가능성 기록${v2&&view.filter!==FILTER_ALL?` · ${html(state.people[view.filter]?.name||'')} 관련`:''}</header>${(v2&&view.filter!==FILTER_ALL?windowsFor(state.windows,view.filter):Object.values(state.windows)).map(w=>`<div class="abop-line">${html(state.people[w.gestator]?.name||personRoleLabel(w.gestator))} · 노출 ${w.exposures.length}건 · 누적 ${(w.total*100).toFixed(1)}% · ${m.config.hideTruth?'결과 숨김':`고정 난수 ${w.roll.toFixed(4)}`}</div>`).join('')||'<p>판정 기록 없음</p>'}<button data-action="exposure" ${m.config.pregnancyEnabled===false?'disabled title="임신 기능이 꺼져 있습니다"':''}>임신 가능 사건 수동 기록</button></section>`;
+ if(tab==='preferences')return `<section class="abop-frame"><div class="abop-actions"><button data-action="translatePreferences" ${working?'disabled':''}>AI로 한국어 표시명 정리</button></div><p class="abop-muted">알 수 없는 영어 코드와 어색한 한국어 표현을 한 번에 정리합니다. 별도 AI 호출이 발생하며 추가 API 비용이 들 수 있습니다. </p><p class="abop-muted">[경계]: 해당 인물이 조심스럽게 접근하거나 경계를 두는 요소. 금지나 비선호와는 별도 분류입니다.</p></section>${filterBar}<div class="abop-people">${shown.map(([id,p])=>`<section class="abop-frame"><header>${personTag(id)} · 취향</header><div class="abop-title">${html(p.name)}</div><p class="abop-muted">성향: ${html(attitudeLabel(p.preferences.attitude))}</p><h4 class="abop-minihead">확정·관찰된 취향</h4>${p.preferences.confirmed.map(x=>`<div class="abop-line">${html(localizedPreference(x,m,id))} <small>[${html(preferenceLevelLabel(x.level))}]</small></div>`).join('')||'<p class="abop-muted">기록 없음</p>'}<h4 class="abop-minihead">잠재적 관심 및 후보</h4>${p.preferences.latent.map(x=>`<div class="abop-line">${html(localizedPreference(x,m,id))} <small>[${html(preferenceLevelLabel(x.level))}]</small></div>`).join('')||'<p class="abop-muted">후보 없음</p>'}</section>`).join('')}</div>`;
+ if(tab==='scenes')return v2?filterBar+renderSceneTabV2(view):renderSceneTab(people);
+ return renderSettingsTab(m);
+}
+function renderTimelineFrame(m){
+ return `<section class="abop-frame"><header>◈ 서사 시간 · 사건</header><p class="abop-meta">${Math.floor(state.clockHours/24)}일 차 · ${fmt(state.clockHours%24)}시간 / 기록 ${state.events.length}건</p>
+  <div class="abop-actions"><button data-action="registerBondNpc" ${multiV2(m)?'disabled title="동시 추적에서는 명단에 추가하세요"':''}>각인 NPC 등록</button><button data-action="manualBond">각인 / 각인 상실 기록</button></div>
   <div class="abop-actions"><button data-action="previewTimeSync" ${working?'disabled':''}>기존 채팅 시간 동기화</button></div>
   <p class="abop-muted">수동 실행 · 숫자형/자연어 시간 경과 및 주기 시작 기록 검색 · 불명확한 시간은 적용 제외 · 적용 전 미리보기</p>
   ${renderTimeSyncPreview(m)}
@@ -801,17 +1027,8 @@ function selectedSection(){
   <div class="abop-actions"><input id="abop-hours" type="number" min="0" step="1" placeholder="진행 시간(h)" aria-label="진행 시간"/><button data-action="advance">시간 적용</button><button data-action="rebuild">다시 계산</button></div>
   ${state.alerts.slice(-3).map(x=>displayAlertKo(x,m.config.hideTruth===true)).filter(Boolean).map(x=>`<p class="abop-note">${html(x)}</p>`).join('')}
   <details><summary>최근 사건</summary>${state.events.slice(-14).reverse().map(e=>`<div class="abop-line">${Math.floor(e.at/24)}일 차 · ${html(eventHiddenByPrivacy(e.kind,m.config)?'비공개 상태 사건':eventSummaryKo(e))}</div>`).join('')||'기록 없음'}</details></section>`;
- if(tab==='cycles')return `<div class="abop-people">${people.map(([id,p])=>`<section class="abop-frame"><header>${id.toUpperCase()} · ${p.cycle.enabled?'주기 현황':p.menstruation.enabled?'월경 현황 · 약물':`${cycleModeLabel(cycleMode(p))} · 약물`}</header><p class="abop-title">${html(p.name)}</p>${cycleOverview(p,state.clockHours,state.seed,m.config.hideTruth===true)}<div class="abop-actions"><button data-action="recordMenstruationStart" data-role="${id}" ${!p.menstruation.enabled?'disabled':''}>월경 시작 기록</button><button data-action="recordMenstruationEnd" data-role="${id}" ${cycleForecast(p,state.clockHours,state.seed).menstruationStatus!=='active'?'disabled':''}>월경 종료 기록</button></div><p class="abop-muted">실제로 이야기에서 확인된 시점에만 기록하세요. 도입부의 명시적 월경은 시작 상태로 자동 반영됩니다.</p>
- <details><summary>약물 · 부작용 · 내성</summary><p class="abop-muted">복용 ${p.medication.length}건 · 부작용 기록 ${p.adverse.length}건</p>
- ${(p.adverse||[]).slice(-4).map(x=>`<div class="abop-line">${html(drugLabel(x.drug))} · ${html((x.symptoms||[x.type||'기타']).map(adverseLabel).join(', '))}${Number.isFinite(x.until)&&x.until<state.clockHours?' (경과)':''}</div>`).join('')||'<p class="abop-muted">부작용 기록 없음</p>'}
- <p class="abop-muted">내성: ${html(Object.entries(p.tolerance||{}).map(([k,v])=>`${drugLabel(k)} ${v}`).join(' · ')||'기록 없음')}</p>
- <div class="abop-actions"><select id="abop-drug-${id}" aria-label="${id} 약물 종류">${[['oral_suppressant','경구 억제제'],['long_suppressant','장기 억제제'],['emergency_suppressant','응급 억제제'],['scent_blocker','페로몬 차단제'],['oral_contraceptive','일반 피임약'],['emergency_contraceptive','응급 피임약'],['symptom_inducer','증상 유도제'],['cycle_inducer','주기 유도제'],['unlicensed_mixture','비승인 혼합약물']].map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}</select>
- <select id="abop-drug-mode-${id}" aria-label="${id} 사용 방식"><option value="normal">정상 사용</option><option value="misuse">오남용</option><option value="unlicensed">비승인 사용</option></select>
- <button data-action="recordMedication" data-role="${id}">확인된 복용 기록</button></div>
- <p class="abop-muted">실제로 복용한 것으로 확인된 사건만 기록하세요. 자동 분석에서 이미 기록한 복용은 중복 입력하지 마세요. 발생 확률과 증상은 가상의 세계관 규칙에 따라 결정됩니다.</p></details></section>`).join('')}</div>`;
- if(tab==='fertility')return `${m.config.noPregnancyEver===true?'<section class="abop-frame"><header>임신 절대 불가 세계관</header><p>이 채팅에서는 어떤 경우에도 임신이 일어나지 않으며, 이 규칙이 RP에 항상 주입됩니다. 기록은 삭제되지 않으며 설정을 끄면 기존 사건도 재계산됩니다.</p></section>':pregnancyBlocked(m.config)?'<section class="abop-frame"><header>임신 기능 OFF</header><p>임신 판정 및 RP 주입이 비활성화되어 있습니다. 기록은 삭제되지 않으며 다시 켜면 기존 사건도 재계산됩니다.</p></section>':''}<div class="abop-people">${people.map(([id,p])=>`<section class="abop-frame"><header>${id.toUpperCase()} · 실제 신체 상태</header><div class="abop-title">${html(p.name)}</div><p>임신 상태: <b>${m.config.hideTruth?'●●●● (스포일러 숨김)':html(pregnancyLabel(p.pregnancy.status))}</b></p><p>인지 상태: ${html(pregnancyLabel(p.awareness.pregnancy))}</p><p>출산 예정: ${p.pregnancy.dueAt===null?'—':`${Math.floor(p.pregnancy.dueAt/24)}일 차 · ${fmt(p.pregnancy.dueAt%24)}시간`}</p><p>결합: ${html((p.bondPartners||[]).map(pid=>state.people[pid]?.name||pid).join(', ')||'없음')}</p></section>`).join('')}</div><section class="abop-frame"><header>◈ 가임·임신 가능성 기록</header>${Object.values(state.windows).map(w=>`<div class="abop-line">${html(state.people[w.gestator]?.name||personRoleLabel(w.gestator))} · 노출 ${w.exposures.length}건 · 누적 ${(w.total*100).toFixed(1)}% · ${m.config.hideTruth?'결과 숨김':`고정 난수 ${w.roll.toFixed(4)}`}</div>`).join('')||'<p>판정 기록 없음</p>'}<button data-action="exposure" ${m.config.pregnancyEnabled===false?'disabled title="임신 기능이 꺼져 있습니다"':''}>임신 가능 사건 수동 기록</button></section>`;
- if(tab==='preferences')return `<section class="abop-frame"><div class="abop-actions"><button data-action="translatePreferences" ${working?'disabled':''}>AI로 한국어 표시명 정리</button></div><p class="abop-muted">알 수 없는 영어 코드와 어색한 한국어 표현을 한 번에 정리합니다. 별도 AI 호출이 발생하며 추가 API 비용이 들 수 있습니다. </p><p class="abop-muted">[경계]: 해당 인물이 조심스럽게 접근하거나 경계를 두는 요소. 금지나 비선호와는 별도 분류입니다.</p></section><div class="abop-people">${people.map(([id,p])=>`<section class="abop-frame"><header>${id.toUpperCase()} · 취향</header><div class="abop-title">${html(p.name)}</div><p class="abop-muted">성향: ${html(attitudeLabel(p.preferences.attitude))}</p><h4 class="abop-minihead">확정·관찰된 취향</h4>${p.preferences.confirmed.map(x=>`<div class="abop-line">${html(localizedPreference(x,m,id))} <small>[${html(preferenceLevelLabel(x.level))}]</small></div>`).join('')||'<p class="abop-muted">기록 없음</p>'}<h4 class="abop-minihead">잠재적 관심 및 후보</h4>${p.preferences.latent.map(x=>`<div class="abop-line">${html(localizedPreference(x,m,id))} <small>[${html(preferenceLevelLabel(x.level))}]</small></div>`).join('')||'<p class="abop-muted">후보 없음</p>'}</section>`).join('')}</div>`;
- if(tab==='scenes')return renderSceneTab(people);
+}
+function renderSettingsTab(m){
  const shared=sharedAnalysisSettings();
  return `<section class="abop-frame"><header>◈ 설정</header>
   <div class="abop-title">디자인 설정</div>
@@ -855,13 +1072,13 @@ function selectedSection(){
   <p class="abop-muted">약물별 기본 부작용 확률: 경구 억제제 8% · 장기 억제제 12% · 응급 억제제 10% · 페로몬 차단제 4% · 일반 피임약 8% · 응급 피임약 10%. 배율은 개별 약물의 부작용 확률에만 적용됩니다.</p>
   <hr/><button data-action="openSetup">초기 프로필 셋업 열기</button><button data-action="reanalyze">최근 응답 재분석</button><button data-action="export">채팅 데이터 내보내기</button><p class="abop-muted">수동 변경은 자동 판독보다 우선합니다. 선택된 응답에 속한 분석 사건만 적용됩니다.</p></section>`;
 }
-function personCard(id,p,m){
- const own=effectiveOverrides(m)?.[id]||{};
+function personCard(id,p,m,{embedded=false}={}){
+ const own=engineOverrides(m)?.[id]||{};
  const options=(val,items)=>items.map(([k,v])=>`<option value="${k}" ${val===k?'selected':''}>${v}</option>`).join('');
- const canonicalABO=effectiveCanon(m)?.[id]?.secondary;
+ const canonicalABO=canonFor(m,id)?.secondary;
  const displayedABO=own.secondary||(['alpha','beta','omega'].includes(canonicalABO)?canonicalABO:'unknown');
- return `<section class="abop-frame abop-person"><header><span class="abop-icon">${id==='char'?'◇':'◆'}</span> ${id.toUpperCase()} <small>${id==='char'?'캐릭터':'페르소나'}</small></header>
- <div class="abop-title">${html(p.name)}</div>
+ return `<section class="abop-frame abop-person${embedded?' abop-person-embedded':''}">${embedded?'':`<header><span class="abop-icon">${id==='user'?'◆':'◇'}</span> ${id==='char'||id==='user'?id.toUpperCase():'NPC'} <small>${id==='char'?'캐릭터':id==='user'?'페르소나':multiV2(m)?'동시 추적':'등록 NPC'}</small></header>
+ <div class="abop-title">${html(p.name)}</div>`}
  <div class="abop-fields"><label>성별<select data-person="${id}" data-field="sex">${options(p.sex,[['unknown','미설정'],['male','남성'],['female','여성'],['nonbinary','기타']])}</select></label>
  <label>알파·베타·오메가<select data-person="${id}" data-field="secondary">${options(displayedABO,[['unknown','미설정 · AI 제안 받기'],['alpha','알파'],['beta','베타'],['omega','오메가']])}</select></label>
  <label>신체 유형<select data-person="${id}" data-field="anatomy">${options(p.anatomy||anatomyDefault(p.sex,p.secondary),anatomyChoices(p.sex,p.secondary))}</select></label>
@@ -900,7 +1117,7 @@ function render(){
  const m=meta(false);
  const theme=m?.config?.uiTheme||'auto';
  root.dataset.theme=theme==='light'||theme==='dark'?theme:(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches?'dark':'light');
- root.innerHTML=`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ABO TRACKER</small></strong><span class="abop-version">v1.0.1</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
+ root.innerHTML=`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ABO TRACKER</small></strong><span class="abop-version">v1.1.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
  <div class="abop-shell"><nav class="abop-nav">${[['status','상태','▦'],['setup','초기 설정','◈'],['cycles','주기','◷'],['fertility','임신','✦'],['preferences','취향','♥'],['scenes','장면','▣'],['settings','설정','⚙']].map(([id,label,icon])=>`<button data-tab="${id}" class="${tab===id?'selected':''}"><span>${icon}</span><small>${label}</small></button>`).join('')}</nav>
  <main class="abop-main"><div class="abop-subhead"><span>◈ ${({'status':'상태','setup':'초기 설정','cycles':'주기','fertility':'임신','preferences':'취향','scenes':'장면','settings':'설정'}[tab]||tab.toUpperCase())} / ${html(S()?.chatId?'현재 채팅':'채팅 없음')}</span><span class="abop-dot">● ${working?'분석 중':'준비됨'}</span></div>${selectedSection()}</main></div><footer class="abop-statusbar" id="abop-statusline" role="status" aria-live="polite">${html(status)}</footer></div>`;
  const scrollArea=root.querySelector('.abop-main');if(scrollArea)scrollArea.scrollTop=previousScroll;
@@ -915,7 +1132,7 @@ function buildUI(){
  // Remove a surviving old floating launcher if extensions hot-reload in place.
  el('abop-open')?.remove();
  if(!el('abop-panel')){
-  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','그날의 사정');panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);document.body.appendChild(panel);
+  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','그날의 사정');panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);panel.addEventListener('toggle',handlePanelToggle,true);document.body.appendChild(panel);
  }
  if(!window.__abopViewportListenerInstalled){
   window.__abopViewportListenerInstalled=true;
@@ -943,6 +1160,11 @@ function buildUI(){
   setTimeout(ready,500);
   setTimeout(ready,2000);
  }
+}
+// <details> open state survives re-render (toggle does not bubble, so it is captured).
+function handlePanelToggle(e){
+ const key=e.target?.dataset?.openKey;if(!key)return;
+ if(e.target.open){openKeys.add(key);closedKeys.delete(key);}else{openKeys.delete(key);closedKeys.add(key);}
 }
 async function handlePanelChange(e){
  const t=e.target,m=meta();if(!m)return;
@@ -1015,7 +1237,7 @@ async function handlePanelChange(e){
  }else if(t.dataset.probability){const key=t.dataset.probability;if(!['oralContraceptiveEffectiveness','emergencyContraceptiveReduction','longSuppressantSuccess','sideEffectScale'].includes(key))return;const n=Number(t.value),max=key==='sideEffectScale'?300:100;if(!Number.isFinite(n)||n<0||n>max)return setStatus(`확률 설정 범위: 0~${max}%`);m.config[key]=n/100;
  }else return;
  const saved=(t.hasAttribute('data-connection')||t.dataset.custom||t.dataset.postprocess||t.hasAttribute('data-postprocess-scope'))?true:await persist();refresh();
- if(t.dataset.person)setStatus(saved?`${t.dataset.person.toUpperCase()} ${t.dataset.field==='secondary'?'ABO':'설정'} 변경 자동 저장 완료`:'채팅 설정 저장 실패 · 콘솔 확인');
+ if(t.dataset.person)setStatus(saved?`${multiV2(m)?(state?.people?.[t.dataset.person]?.name||t.dataset.person):t.dataset.person.toUpperCase()} ${t.dataset.field==='secondary'?'ABO':'설정'} 변경 자동 저장 완료`:'채팅 설정 저장 실패 · 콘솔 확인');
 }
 // Ask which message the event belongs to, record it there, and report where it landed.
 async function recordManualAt(events,label){
@@ -1025,7 +1247,16 @@ async function recordManualAt(events,label){
 }
 async function addManualEvents(events,atIndex=null){
  const m=meta(),src=atIndex==null?sourceForCurrent():sourceAtIndex(atIndex);syncCanon();if(!m||!src)return setStatus(atIndex==null?'먼저 대화를 시작하세요':`#${atIndex} 이후에 기록할 응답 메시지가 없습니다`);
- if(!currentNpcReady(m))return setStatus('먼저 CHAR 추적 NPC를 선택하세요');
+ if(!currentNpcReady(m))return setStatus(multiV2(m)?'먼저 동시 추적 명단에 NPC를 추가하세요':'먼저 CHAR 추적 NPC를 선택하세요');
+ if(multiV2(m)){
+  // v2: every manual event goes to the unified ledger (person IDs are already user/npc:ID).
+  const ledger=npcTracking(m).multiLedger??={},key=src.key,old=ledger[key];
+  if(old?.personaId&&old.personaId!==m.userPersonaIdentity)return setStatus('이 응답은 이전 USER 페르소나의 기록입니다. 새 응답 뒤에 사건을 기록하세요.');
+  const rows=events.map((e,i)=>({...e,id:`${key}/manual:${Date.now()}:${i}`,...(e.kind==='bond'?{allowMultipleAtCreation:m.config.asymmetricBond===true}:{})}));
+  ledger[key]=appendManualRecord(old,rows,m.userPersonaIdentity);
+  const saved=await persist();refresh();
+  return saved?{index:src.i}:false;
+ }
  const key=src.key,target=selectedNpcId(m),ledger=currentCharLedger(m);let rec=ledger[key]||{analyzed:false,events:[],manual:[]};
  if(rec.personaId&&rec.personaId!==m.userPersonaIdentity)return setStatus('이 응답은 이전 USER 페르소나의 기록입니다. 새 응답 뒤에 사건을 기록하세요.');
  const rows=events.map((e,i)=>({...e,id:`${key}/manual:${Date.now()}:${i}`,...(e.kind==='bond'?{allowMultipleAtCreation:m.config.asymmetricBond===true}:{})}));
@@ -1042,15 +1273,42 @@ async function handlePanelClick(e){
  if(t.dataset.tab){tab=t.dataset.tab;render();const a=el('abop-panel')?.querySelector('.abop-main');if(a)a.scrollTop=0;return;}
  const act=t.dataset.action;if(!act)return;
  if(act==='close'){panelOpen=false;render();return;}
+ if(act==='personFilter'){personFilter=t.dataset.target||FILTER_ALL;render();return;}
  if(act==='themeCycle'){const m=meta();m.config.uiTheme=m.config.uiTheme==='dark'?'light':'dark';await persist();refresh();return;}
  if(act==='singleNpc'){await switchNpc(MAIN_TARGET);return;}
- if(act==='multiNpc'){const m=meta(),t=npcTracking(m);if(m.initialProposal)t.pending[MAIN_TARGET]=m.initialProposal;t.mode='multi';t.activeId=t.activeId===MAIN_TARGET?'':t.activeId;m.initialProposal=t.pending[t.activeId]||null;await persist();refresh();setStatus('다인 봇 모드 · NPC를 선택하거나 직접 추가하세요');return;}
+ if(act==='multiNpc'){const m=meta(),t=npcTracking(m);if(m.initialProposal)t.pending[MAIN_TARGET]=m.initialProposal;t.mode='multi';t.activeId=t.activeId===MAIN_TARGET?'':t.activeId;
+  // v2 keeps a setup target among the roster so the setup tab is usable right away.
+  if(isMultiV2(t)&&!t.targets[t.activeId])t.activeId=t.roster?.find(id=>t.targets[id])||'';
+  m.initialProposal=t.pending[t.activeId]||null;await persist();refresh();setStatus(isMultiV2(t)?`다인 봇 · 동시 추적 ${rosterPersonIds(t).length}명`:'다인 봇 모드 · NPC를 선택하거나 직접 추가하세요');return;}
+ if(act==='upgradeMulti'){
+  if(working)return setStatus('진행 중인 분석이 끝난 뒤 전환하세요');
+  const m=meta(),t=npcTracking(m);if(isMultiV2(t))return;
+  if(!window.confirm(`여러 NPC 동시 추적(최대 ${ROSTER_LIMIT}명)으로 전환할까요?\n\n· 지금까지 NPC별로 따로 쌓인 분석 기록을 하나로 합칩니다. 원래 기록은 백업으로 남습니다.\n· 기록이 있는 NPC와 현재 대상이 명단에 들어갑니다(최대 ${ROSTER_LIMIT}명).\n· 전환 후에는 한 번의 분석 호출로 장면에 등장한 인물을 함께 분석합니다.`))return;
+  const before=structuredClone(t);
+  const {tracking,report}=upgradeTracking(t,m.ledger||{});
+  m.npcTracking=tracking;
+  if(!tracking.targets[tracking.activeId])tracking.activeId=tracking.roster[0]||'';
+  if(!await persist()){m.npcTracking=before;refresh();return setStatus('동시 추적 전환 저장 실패 · 이전 상태 유지');}
+  refresh();setStatus(`동시 추적 전환 완료 · 명단 ${report.roster.length}명 · 옮긴 NPC 사건 ${report.events}건${report.overflow?` · 기록이 있는 NPC ${report.overflow}명은 명단 초과로 저장만 유지`:''}`);return;
+ }
+ if(act==='rosterRemove'||act==='setupTarget'){
+  const m=meta(),tr=npcTracking(m),id=t.dataset.target;
+  if(!isMultiV2(tr)||!tr.targets[id])return;
+  if(working)return setStatus('진행 중인 분석이 끝난 뒤 변경하세요');
+  if(act==='rosterRemove'){
+   if(!window.confirm(`${tr.targets[id].name}을(를) 동시 추적 명단에서 뺄까요? 분석 기록은 지우지 않으며, 다시 추가하면 그대로 반영됩니다.`))return;
+   tr.roster=removeFromRoster(tr.roster,id);
+   if(tr.activeId===id)clearProposalOnTargetChange(m,tr.roster[0]||'');
+  }else{clearProposalOnTargetChange(m,id);tab='setup';}
+  await persist();refresh();setStatus(act==='rosterRemove'?`명단에서 뺌 · 동시 추적 ${rosterPersonIds(tr).length}명`:`초기 설정 대상: ${tr.targets[id].name}`);return;
+ }
  if(act==='scanNPCs'){await scanNpcSources();return;}
  if(act==='scanNPCsAI'){await scanNpcWithAI();return;}
  if(act==='selectNpc'){
   const id=el('abop-npc-select')?.value,m=meta();if(!id)return setStatus('NPC를 먼저 선택하세요');
   const t=npcTracking(m),candidate=npcCandidates.find(x=>x.id===id);
   if(!t.targets[id]&&candidate)t.targets[id]={...npcCanon(candidate),overrides:{}};
+  if(isMultiV2(t))return addRosterTarget(m,id);
   await switchNpc(id);return;
  }
  if(act==='addNpc'){
@@ -1058,9 +1316,12 @@ async function handlePanelClick(e){
   const aliases=(el('abop-npc-aliases')?.value||'').split(',').map(x=>x.trim()).filter(Boolean);
   let target;try{target=namedTarget(name,description,'직접 추가',aliases);}catch(e){return setStatus(e.message);}
   const t=npcTracking(m);if(t.targets[target.id])return setStatus('이미 추가된 NPC입니다. 목록에서 해당 인물을 선택해 주세요');
-  t.targets[target.id]={...target,overrides:{}};await switchNpc(target.id);return;
+  t.targets[target.id]={...target,overrides:{}};
+  if(isMultiV2(t))return addRosterTarget(m,target.id);
+  await switchNpc(target.id);return;
  }
  if(act==='registerBondNpc'){
+  if(multiV2(meta()))return setStatus('동시 추적에서는 NPC를 명단에 추가해 주세요. 명단 밖 인물의 사건은 계산하지 않습니다.');
   const raw=window.prompt('고유 NPC ID (영문/숫자/밑줄/하이픈, 2~48자)','');
   if(raw===null)return;
   if(!/^[a-z0-9_-]{2,48}$/i.test(raw))return setStatus('유효한 NPC ID가 아닙니다');
@@ -1075,10 +1336,13 @@ async function handlePanelClick(e){
  if(act==='manualBond'){
   const kind=window.prompt('사건: bond (각인) / bond_loss (상실)','bond');
   if(!['bond','bond_loss'].includes(kind))return;
-  const actor=window.prompt('알파 ID (char / user / 등록된 npc:ID)','char');
-  const target=window.prompt('오메가 ID (char / user / 등록된 npc:ID)','user');
-  const s=branchState();
+  const v2=multiV2(meta()),s=branchState();
+  const idHint=v2?Object.entries(s.people).map(([id,p])=>`${id} = ${p.name}`).join('\n'):'char / user / 등록된 npc:ID';
+  const firstNpc=Object.keys(s.people).find(id=>id!=='user')||'char';
+  const actor=window.prompt(`알파 ID\n${idHint}`,v2?firstNpc:'char');
+  const target=window.prompt(`오메가 ID\n${idHint}`,'user');
   if(!s.people[actor]||!s.people[target]||actor===target)return setStatus('등록된 인물 ID를 입력하세요');
+  if(v2&&actor!=='user'&&target!=='user')return setStatus('동시 추적에서는 USER와 NPC 사이의 각인만 기록합니다');
   if(kind==='bond'){
    if(s.people[actor].secondary!=='alpha'||s.people[target].secondary!=='omega')return setStatus('각인은 알파 → 오메가만 가능합니다');
    if(!window.confirm('알파가 오메가의 목덜미 페로몬선을 실제로 물어 각인이 성립했습니까?'))return;
@@ -1115,11 +1379,12 @@ async function handlePanelClick(e){
  if(act==='recordMenstruationStart'||act==='recordMenstruationEnd'){
   if(working)return setStatus('진행 중인 분석이 끝난 뒤 기록하세요.');
   const role=t.dataset.role,s=branchState();
-  if(!['char','user'].includes(role)||!s?.people?.[role]?.menstruation.enabled)return setStatus('월경 추적이 활성화된 대상만 기록할 수 있습니다.');
+  if(!trackedRole(meta(),role)||!s?.people?.[role]?.menstruation.enabled)return setStatus('월경 추적이 활성화된 대상만 기록할 수 있습니다.');
   const isEnd=act==='recordMenstruationEnd';
   if(isEnd&&cycleForecast(s.people[role],s.clockHours,s.seed).menstruationStatus!=='active')return setStatus('현재 월경 중인 기록이 없습니다.');
-  if(!window.confirm(`${role.toUpperCase()}의 월경 ${isEnd?'종료':'시작'}를 기록할까요? (다음 창에서 기록할 메시지를 고를 수 있습니다)`))return;
-  await recordManualAt([{kind:isEnd?'menstruation_end':'menstruation_start',person:role}],`${role.toUpperCase()} 월경 ${isEnd?'종료':'시작'} 사건 기록 완료`);return;
+  const who=multiV2(meta())?s.people[role].name:role.toUpperCase();
+  if(!window.confirm(`${who}의 월경 ${isEnd?'종료':'시작'}를 기록할까요? (다음 창에서 기록할 메시지를 고를 수 있습니다)`))return;
+  await recordManualAt([{kind:isEnd?'menstruation_end':'menstruation_start',person:role}],`${who} 월경 ${isEnd?'종료':'시작'} 사건 기록 완료`);return;
  }
  if(act==='resetPostprocessCache'){
   if(postprocessBusy||working)return setStatus('진행 중인 후처리가 끝난 뒤 초기화하세요.');
@@ -1135,7 +1400,7 @@ async function handlePanelClick(e){
  if(act==='postprocessExisting'){await runDisplayPostprocess();return;}
  if(act==='translatePreferences'){
   const m=meta();if(!m||!state||working)return;
-  const sourceChat=S().chatId,sourcePersona=m.userPersonaIdentity,sourceNpc=selectedNpcId(m);
+  const sourceChat=S().chatId,sourcePersona=m.userPersonaIdentity,sourceNpc=trackKey(m);
   const prefs=Object.values(state.people).flatMap(p=>[...(p.preferences?.confirmed||[]),...(p.preferences?.latent||[])]);
   const items=localizationItems(prefs,m.preferenceTranslations||{});
   if(!items.length)return setStatus('정리할 취향 항목이 없습니다');
@@ -1148,7 +1413,7 @@ async function handlePanelClick(e){
     const raw=await analysisRequest(PREFERENCE_LOCALIZATION_SYSTEM,localizationPrompt(chunk),Math.max(900,chunk.length*55));
     Object.assign(translated,parseLocalizationOutput(raw,chunk));
    }
-   if(S().chatId!==sourceChat||meta(false)!==m||m.userPersonaIdentity!==sourcePersona||selectedNpcId(m)!==sourceNpc){setStatus('채팅·페르소나가 변경되어 번역 결과를 적용하지 않았습니다');return;}
+   if(S().chatId!==sourceChat||meta(false)!==m||m.userPersonaIdentity!==sourcePersona||trackKey(m)!==sourceNpc){setStatus('채팅·페르소나가 변경되어 번역 결과를 적용하지 않았습니다');return;}
    if(!Object.keys(translated).length)throw new Error('검증을 통과한 한국어 표시명이 없습니다');
    m.preferenceTranslations={...(m.preferenceTranslations||{}),...translated};
    await persist();setStatus(`한국어 표시명 ${Object.keys(translated).length}개 정리 완료 · 원본 취향/등급 유지`);
@@ -1158,11 +1423,11 @@ async function handlePanelClick(e){
  }
  if(act==='openSetup'){tab='setup';render();return;}
  if(act==='saveABO'){
-  const role=t.dataset.role;if(!['char','user'].includes(role))return;
+  const role=t.dataset.role;if(!trackedRole(meta(),role))return;
   const m=meta();const selected=el('abop-panel')?.querySelector(`select[data-person="${role}"][data-field="secondary"]`)?.value;
   if(!['alpha','beta','omega'].includes(selected))return setStatus('ABO 선택값이 올바르지 않습니다');
   currentRoleOverrides(m,role).secondary=selected;
-  const saved=await persist();refresh();setStatus(saved?`${role.toUpperCase()} ABO ${selected.toUpperCase()} 선택 저장 완료`:'ABO 설정 저장 실패 · 콘솔 확인');return;
+  const saved=await persist();refresh();setStatus(saved?`${multiV2(m)?(state?.people?.[role]?.name||role):role.toUpperCase()} ABO ${selected.toUpperCase()} 선택 저장 완료`:'ABO 설정 저장 실패 · 콘솔 확인');return;
  }
  if(act==='proposalSelectAll'){
   const m=meta(),proposal=m?.initialProposal;if(!proposal?.roles)return;
@@ -1205,9 +1470,25 @@ async function handlePanelClick(e){
  if(act==='applyHistoryState'){
   if(working)return;
   const m=meta(),p=historyStatePreview,c=S();
-  if(!m||!p||p.chatId!==c.chatId||p.personaId!==m.userPersonaIdentity||p.target!==selectedNpcId(m)||p.fingerprint!==historySnapshot(c.chat||[])||p.canonFingerprint!==JSON.stringify(effectiveCanon(m))||p.bondMode!==(m.config.asymmetricBond===true))return setStatus('채팅·페르소나·각인 설정이 변경되어 재분석 미리보기를 다시 만들어야 합니다');
+  if(!m||!p||p.chatId!==c.chatId||p.personaId!==m.userPersonaIdentity||p.target!==trackKey(m)||!!p.multi!==multiV2(m)||p.fingerprint!==historySnapshot(c.chat||[])||p.canonFingerprint!==JSON.stringify(engineCanon(m))||p.bondMode!==(m.config.asymmetricBond===true))return setStatus('채팅·페르소나·추적 명단·각인 설정이 변경되어 재분석 미리보기를 다시 만들어야 합니다');
   const selectedIds=new Set([...el('abop-panel').querySelectorAll('[data-history-state]:checked')].map(x=>x.dataset.historyState));
-  if(!selectedIds.size)return setStatus('적용할 사건을 선택하세요');
+  if(!selectedIds.size&&!(p.multi&&p.presence))return setStatus('적용할 사건을 선택하세요');
+  if(p.multi){
+   const tr=npcTracking(m),ledger=tr.multiLedger??={};
+   const toApply=p.reviewed.pending.filter(x=>selectedIds.has(`${x.key}#${x.ordinal}`)&&!matchingHistoryExists(ledger,{},false,x));
+   if(!toApply.length&&!p.presence)return setStatus('신규로 적용할 사건이 없습니다');
+   if(!window.confirm(`선택한 신규 사건 ${toApply.length}건${p.presence?`과 장면 등장 정보(${p.presence}개 메시지)`:''}를 현재 채팅 기록에 추가할까요? 기존 사건·수동 기록은 유지합니다.${p.reviewed.errors.length?` 분석 실패 ${p.reviewed.errors.length}개 메시지는 제외됩니다.`:''}`))return;
+   const backup=structuredClone(ledger),prior=m.historyStateReviewInfo;
+   try{
+    const added=appendMultiHistorySelections({ledger,personaId:m.userPersonaIdentity,config:m.config,candidates:toApply,selectedIds:new Set(toApply.map(x=>`${x.key}#${x.ordinal}`))});
+    // Scene presence is only added to messages that have none (never overwritten).
+    const presence=applyHistoryPresence(ledger,p.sources,p.results,m.userPersonaIdentity);
+    m.historyStateReviewInfo={appliedAt:new Date().toISOString(),count:added,presence,scanned:p.total,failed:p.reviewed.errors.length,chatId:c.chatId,target:p.target};
+    if(!await persist())throw new Error('메타데이터 저장 실패');
+    historyStatePreview=null;refresh();setStatus(`기존 채팅 상태 재분석 · 신규 사건 ${added}건 · 장면 등장 정보 ${presence}개 메시지 적용 완료`);
+   }catch(err){tr.multiLedger=backup;m.historyStateReviewInfo=prior;refresh();setStatus(`재분석 적용 실패: ${err.message}`);}
+   return;
+  }
   const target=selectedNpcId(m),sharedLedger=m.ledger||{},npcLedger=target===MAIN_TARGET?{}:currentCharLedger(m);
   // Guard even if the preview has become stale due to non-chat metadata edits.
   const toApply=p.reviewed.pending.filter(x=>selectedIds.has(`${x.key}#${x.ordinal}`)&&!matchingHistoryExists(sharedLedger,npcLedger,target!==MAIN_TARGET,x));
@@ -1266,16 +1547,26 @@ async function handlePanelClick(e){
   await addManualEvents([{kind:'time_advance',hours:n}]);setStatus(`시간 +${n}h 반영`);return;
  }
  if(act==='recordMedication'){
-  const role=t.dataset.role;if(!['char','user'].includes(role))return;
+  const role=t.dataset.role;if(!trackedRole(meta(),role))return;
   const drug=el(`abop-drug-${role}`)?.value,mode=el(`abop-drug-mode-${role}`)?.value;
   if(!['oral_suppressant','long_suppressant','emergency_suppressant','scent_blocker','oral_contraceptive','emergency_contraceptive','symptom_inducer','cycle_inducer','unlicensed_mixture'].includes(drug))return;
   if(!['normal','misuse','unlicensed'].includes(mode))return;
-  await recordManualAt([{kind:'medication',person:role,drug,use_mode:mode}],`${role.toUpperCase()} 약물 복용 사건 기록 완료`);return;
+  await recordManualAt([{kind:'medication',person:role,drug,use_mode:mode}],`${multiV2(meta())?(state?.people?.[role]?.name||role):role.toUpperCase()} 약물 복용 사건 기록 완료`);return;
  }
  if(act==='exposure'){
   if(pregnancyBlocked(meta()?.config))return setStatus(meta()?.config?.noPregnancyEver===true?'절대 임신 금지가 켜져 있어 임신 기록을 추가할 수 없습니다':'임신 기능이 꺼져 있습니다. 설정에서 ON으로 변경하세요');
-  const gestator=window.prompt('임신 대상: char / user (취소 가능)','char');if(!['char','user'].includes(gestator))return;
-  const donor=gestator==='char'?'user':'char';
+  let gestator,donor;
+  if(multiV2(meta())){
+   // v2: relationship events always involve USER and one rostered NPC.
+   const s=branchState(),npcs=Object.entries(s.people).filter(([id])=>id!=='user');
+   const hint=npcs.map(([id,p])=>`${id} = ${p.name}`).join('\n');
+   gestator=window.prompt(`임신 대상 ID (user 또는 NPC)\n${hint}`,'user');if(!gestator||!trackedRole(meta(),gestator))return;
+   donor=gestator==='user'?window.prompt(`상대 NPC ID\n${hint}`,npcs[0]?.[0]||''):'user';
+   if(!donor||!trackedRole(meta(),donor)||donor===gestator||(gestator!=='user'&&donor!=='user'))return setStatus('USER와 명단 NPC 사이의 사건만 기록할 수 있습니다');
+  }else{
+   gestator=window.prompt('임신 대상: char / user (취소 가능)','char');if(!['char','user'].includes(gestator))return;
+   donor=gestator==='char'?'user':'char';
+  }
   const n=Number(window.prompt('이 장면에서 확인된 생식기관 내부 사정 횟수 (1~30)','1'));
   if(!Number.isInteger(n)||n<1||n>30)return setStatus('횟수는 1~30의 정수');
   if(!window.confirm('유효한 삽입과 생식기관 내부 사정이 모두 확인되었습니까?'))return;

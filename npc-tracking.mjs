@@ -4,7 +4,8 @@ import {hash,inferExplicit} from './core.mjs';
 export const MAIN_TARGET='__card__';
 export function npcTargetId(source,name){return `npc_${hash(`${source}\u0000${String(name).trim().toLocaleLowerCase()}`)}`;}
 const CHARACTER_LABEL=/^(?:<\s*(?:인물|캐릭터|人物|NPC|CHARACTER)\s*>|\[\s*(?:인물|캐릭터|NPC|CHARACTER)\s*\]|(?:NPC|CHARACTER)\s*[:：])\s*(.+)$/iu;
-const NON_CHARACTER_LABEL=/^(?:<\s*(?:단체|조직|괴담|아이템|룰|규칙|설정|상태|세계|장소|초자연\s*현상)\s*>|\[\s*(?:세계|설정|룰|규칙|상태|에셋|선택지|고함|메인|WORLD|SYSTEM|Main|ITEM|LOCATION)\s*\])/iu;
+const NON_CHARACTER_LABEL=/^(?:<\s*(?:단체|조직|괴담|아이템|룰|규칙|설정|상태|세계|장소|초자연\s*현상|세력|진영|국가|파벌|가문)\s*>|\[\s*(?:세계|설정|룰|규칙|상태|에셋|선택지|고함|메인|세력|진영|국가|파벌|가문|단체|조직|WORLD|SYSTEM|Main|ITEM|LOCATION|FACTION)\s*\])/iu;
+const FACTION_LABEL=/^(?:<\s*(?:세력|진영|국가|파벌|가문)\s*>|\[\s*(?:세력|진영|국가|파벌|가문|FACTION)\s*\])/iu;
 const PROFILE_MARKER=/(?:^|\n)\s*(?:#{2,5}\s*BASICS|\*?\*?(?:Name|Sex|Age|이름|성별|나이|외모|성격|말투|소속|Appearance|Personality|Speech|Affiliation|Traits)\*?\*?\s*[:：])/imu;
 const BIO_MARKER=/(?:^|\n)\s*(?:(?:Name|Age|Sex|Appearance|Personality|Speech|Affiliation|Traits|이름|나이|성별|외모|성격|말투|소속)\s*[:：]|#{2,5}\s*(?:외형|외모|성격|말투|Appearance|Personality|Background|Profile|소개)|[-*]\s*(?:Age|Name|Sex|Appearance|Personality|성별|나이|외모|성격|말투|소속)\s*[:：]|\b(?:male|female|남성|여성|\d{2}세|\d{2}\s*years? old)\b)/imu;
 const GROUP_NAME=/(?:[A-Z]\s?조|[A-Z]\s?팀|\d+\s?팀|[가-힣]+\s?조|[가-힣]+\s?팀|[가-힣]+\s?반|[가-힣]+\s?부서|[가-힣]+\s?부대|등장인물|인물\s*목록|Characters|NPCs|인물\s*소개)\s*$/iu;
@@ -25,8 +26,16 @@ function commentName(entry){
  if(known)return cleanName(known[1]);
  const bracket=comment.match(/^\[[^\]]{1,40}\]\s*(.+)$/u);
  if(bracket&&PROFILE_MARKER.test(entryText(entry)))return cleanName(bracket[1]);
- const npc=entryText(entry).match(/^\s*\[NPC\s*:\s*([^|\]]+)/i);
- return npc?cleanName(npc[1]):'';
+ // Content tags: "[NPC: 이름 | …]" and (Hunter AETERNA style) "[NPC] 이름 | …" on the first line.
+ const npc=entryText(entry).match(/^\s*\[\s*NPC\s*(?::\s*([^|\]\n]+)|\]\s*([^|\n]+))/i);
+ if(!npc)return '';
+ // "[NPC] 하유리 河瑜璃 Ha Yuri 「자애의 성녀」 — …": the comment "[NDAS 학생] 하유리" holds the short name.
+ // Only lines with an em-dash tagline are shortened; "[NPC] 이름 (코드) | …" (UMBRA) keeps its 3c result.
+ const line=String(npc[1]??npc[2]).trim();
+ if(!/\s[—–]\s/u.test(line))return cleanName(line);
+ const titled=comment.match(/^\[[^\]]{1,40}\]\s*(.+)$/u)?.[1]?.trim();
+ if(titled&&line.startsWith(titled))return cleanName(titled);
+ return cleanName(line.split(/\s+[—–]\s+/u)[0].replace(/\s+「[^」]*」\s*$/u,'').trim());
 }
 export function isNpcEntry(entry){
  const content=entryText(entry);
@@ -37,12 +46,30 @@ export function normalizeWorldEntries(raw){
  const entries=raw?.entries||raw?.character_book?.entries||raw?.data?.character_book?.entries||raw?.data?.entries||raw;
  return Array.isArray(entries)?entries:Object.values(entries&&typeof entries==='object'?entries:{});
 }
-function groupedMembers(entry){
+/* Rules, commands and templates are not member lists ("1. Canon cast first: …", "- AI-created NPC: …"). */
+const INSTRUCTION_ENTRY=/지침|명령|규칙|시트\s*작성|템플릿|Command|Directive|Guideline|Instruction|Template|^\s*\(Main\)|^\s*\[S\]|^\s*@/iu;
+/* "- Key: value" keys that recur as bullets in 3+ entries of one book are profile fields
+ * (Realm, Path, Contradiction, Wound …), not people. */
+function bulletKeys(entry){
+ const keys=new Set();
+ for(const line of entryText(entry).split(/\r?\n/)){const m=line.match(MEMBER);if(m&&m[3]!==undefined){const k=cleanName(m[1]);if(k)keys.add(identityName(k));}}
+ return keys;
+}
+export function attributeKeysOf(entries=[],min=3){
+ const count=new Map();
+ for(const e of entries)for(const k of bulletKeys(e))count.set(k,(count.get(k)||0)+1);
+ return new Set([...count].filter(([,n])=>n>=min).map(([k])=>k));
+}
+function groupedMembers(entry,attributeKeys=new Set()){
+ if(INSTRUCTION_ENTRY.test(String(entry?.comment||entry?.name||'')))return [];
  const content=entryText(entry),lines=content.split(/\r?\n/),starts=[];
  for(let i=0;i<lines.length;i++){
   const m=lines[i].match(MEMBER);
   if(!m)continue;
   const name=cleanName(m[1]);if(!name)continue;
+  if(m[3]!==undefined&&attributeKeys.has(identityName(name)))continue;
+  // English member names are capitalised word by word; "No true", "Entry types", "Beneath the Mask" are labels.
+  if(/^[A-Za-z]/.test(name)&&/\s/.test(name)&&name.split(/\s+/).some(w=>/^[a-z]/.test(w)&&!/^(?:de|da|di|van|von|der|del|la|le|al|bin|ibn)$/.test(w)))continue;
   starts.push({line:i,name,alias:m[2]?.trim()||''});
  }
  return starts.map((member,j)=>{
@@ -50,6 +77,18 @@ function groupedMembers(entry){
   const part=lines.slice(member.line,end).join('\n').split(/^---\s*$/m)[0].trim();
   return {name:member.name,card:`## ${member.name}\n${member.alias?`Alias: ${member.alias}\n`:''}${part}`.slice(0,12000),aliases:member.alias?[member.alias]:[],kind:'group'};
  });
+}
+/* Index lines "진천희: 62 / Male / Transcendent / …" (age / sex first) list one person each. */
+const ROSTER_LINE=/^\s*(?:[-*+]\s+)?([가-힣]{2,5}|[A-Za-z][A-Za-z'-]+(?:\s[A-Za-z][A-Za-z'-]+){0,2})\s*(?:[(（]([^()（）]{1,30})[)）])?\s*[:：]\s*(\d{1,3})\+?\s*\/\s*(Male|Female|남성|여성|남|여)(?![A-Za-z가-힣])/iu;
+function rosterLines(entry){
+ const out=[];
+ for(const line of entryText(entry).split(/\r?\n/)){
+  const m=line.match(ROSTER_LINE);if(!m)continue;
+  const name=cleanName(m[1]);if(!name)continue;
+  const sex=/^(?:male|남)/i.test(m[4])?'Male':'Female';
+  out.push({name,card:`## ${name}\nSex: ${sex}\nAge: ${m[3]}\n${line.trim()}`.slice(0,12000),aliases:m[2]?[m[2].trim()]:[],kind:'group'});
+ }
+ return out.length>=2?out:[];
 }
 function fieldName(entry){
  const match=entryText(entry).split(/\r?\n/).slice(0,20).map(line=>line.trim().replace(/^[-*+]\s*/,'' )).map(line=>line.match(PERSON_FIELD)).find(Boolean);
@@ -61,19 +100,69 @@ function titleName(entry){
  const match=heading.match(CHARACTER_LABEL);
  return cleanName(match?match[1]:heading);
 }
-function candidateData(entry){
+/* 三國志-style entries: the first line is a single-# heading with the person's name, followed by
+ * prose (no "Name:" fields). Accepted only when the entry title names the same person and the
+ * prose has personal signals, so lore headings (# 낙양, # 삼국시대) stay excluded. */
+const PERSON_PROSE=/(?:^|[\s,.(])(?:자|字|호|號)\s*(?:는|은|[:：])|출신|성격|외모|말투|나이|\d{1,3}\s*세(?![가-힣])|남성|여성|\b(?:male|female)\b/imu;
+function leadHeadingPerson(entry){
+ const content=entryText(entry),first=content.split(/\r?\n/).find(line=>line.trim());
+ const m=first?.trim().match(/^#\s+([^#\n]{1,60})$/u);if(!m)return null;
+ const raw=m[1].trim(),paren=raw.match(/^(.+?)\s*[(（]([^()（）]{1,20})[)）]$/u);
+ const name=cleanName(paren?paren[1]:raw);
+ if(!name||GROUP_NAME.test(name)||!PERSON_PROSE.test(content.slice(first.length)))return null;
+ const title=identityName(String(entry?.comment||entry?.name||''));
+ if(title&&!title.includes(identityName(name)))return null;
+ return {name,aliases:paren?[paren[2].trim()]:[]};
+}
+/* 三國志 (revised) style: entry title "# 관우", body "# GUAN YU (關羽)" + "Courtesy name: Yunchang (雲長)"
+ * + "- Sex: Male" bullets. The title is the display name; the body heading and courtesy name
+ * become aliases. Bulleted "- Key: value" lines are attributes, never people. */
+const TITLE_HEADING=/^#\s*([^#\n]{1,40})$/u;
+const PERSON_SIGNAL_EN=/(?:^|\n)\s*(?:[-*]\s*)?(?:Sex|Gender|Age|Courtesy\s*name)\s*[:：]/iu;
+const NOT_PERSON_TITLE=/[\/|]|\b(?:Guidelines?|Notes?|Rules?|Guide|Settings?|Lore|World|System|Index|Overview|Directives?)\b|지침|규칙|설정|세계관|목록|명부/iu;
+function splitAlias(raw){
+ const v=String(raw||'').trim(),m=v.match(/^(.+?)\s*[(（]([^()（）]{1,30})[)）]\s*$/u);
+ return (m?[m[1],m[2]]:[v]).map(x=>x.trim()).filter(Boolean);
+}
+/* 강호유람록 style: entry title "등장인물 - 구야", body "## 구야 (久夜) / Guya" + "- Age: …". */
+const LABELLED_TITLE=/^(?:등장인물|인물|NPC|캐릭터|Character)\s*[-–—:：]\s*([^\n]{1,40})$/iu;
+function titledProfilePerson(entry){
+ const comment=String(entry?.comment||entry?.name||'').trim();
+ const labelled=comment.match(LABELLED_TITLE);
+ const t=labelled||comment.match(TITLE_HEADING);if(!t)return null;
+ // No GROUP_NAME check: names such as 조조 end in 조 like "A조" teams. Person signals decide.
+ const name=cleanName(t[1]);if(!name||NOT_PERSON_TITLE.test(name))return null;
+ const content=entryText(entry),first=content.split(/\r?\n/).find(line=>line.trim())?.trim()||'';
+ const head=first.match(labelled?/^#{1,3}\s+([^#\n]{1,80})$/u:/^#\s+([^#\n]{1,80})$/u);if(!head)return null;
+ if(labelled&&!identityName(head[1]).startsWith(identityName(name)))return null;
+ // Structured "Sex:/Age:/Courtesy name:" lines are required: prose signals alone matched guideline pages.
+ if(!PERSON_SIGNAL_EN.test(content.split(/\r?\n/).slice(0,40).join('\n')))return null;
+ const courtesy=content.split(/\r?\n/).slice(0,12).map(l=>l.match(/^\s*(?:[-*]\s*)?Courtesy\s*name\s*[:：]\s*(.+)$/iu)).find(Boolean)?.[1];
+ const aliases=[...head[1].split(/\s+\/\s+/).flatMap(splitAlias),...(courtesy?splitAlias(courtesy):[])]
+  .filter(a=>identityName(a)!==identityName(name)&&!/^(?:none|unknown|n\/a|없음)$/iu.test(a));
+ return {name,aliases};
+}
+function candidateData(entry,attributeKeys){
  const c=String(entry?.comment||entry?.name||'').trim(),content=entryText(entry),explicit=commentName(entry);
+ // Checked before the group rule: a titled single-person profile is never a member list.
+ const titled=explicit?null:titledProfilePerson(entry);
+ if(titled)return [{name:titled.name,card:content.slice(0,12000),aliases:[...new Set([...titled.aliases,...entryAliases(entry)])],kind:'heading'}];
  const isGroup=GROUP_NAME.test(explicit||c)||/^#{1,4}\s*(?:등장인물|인물\s*소개|Characters|NPCs)/im.test(content);
- const possibleMembers=groupedMembers(entry);
+ const roster=explicit?[]:rosterLines(entry);
+ if(roster.length)return roster;
+ const possibleMembers=groupedMembers(entry,attributeKeys);
  if(isGroup&&possibleMembers.length)return possibleMembers;
  if(explicit){return [{name:explicit,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'explicit'}];}
  // Never infer a person merely from an unrelated organization/item/lore heading.
- if(NON_CHARACTER_LABEL.test(c))return [];
+ // A faction entry ([세력] 위나라) is not a person, but its bulleted member list still is.
+ if(NON_CHARACTER_LABEL.test(c))return FACTION_LABEL.test(c)&&possibleMembers.length>=2?possibleMembers:[];
  const direct=fieldName(entry);
  if(direct&&BIO_MARKER.test(content))return [{name:direct,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'field'}];
  // Unmarked prose with a personal-name heading and multiple profile markers.
  const title=titleName(entry);
  if(title&&BIO_MARKER.test(content)&&PROFILE_MARKER.test(content)&&!GROUP_NAME.test(title))return [{name:title,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'heading'}];
+ const lead=possibleMembers.length<2?leadHeadingPerson(entry):null;
+ if(lead)return [{name:lead.name,card:content.slice(0,12000),aliases:[...new Set([...lead.aliases,...entryAliases(entry)])],kind:'heading'}];
  if(possibleMembers.length>=2&&(/등장인물|인물|characters|NPC|팀원|구성원|members|\bteam\b/iu.test(`${c}\n${content.slice(0,400)}`)||GROUP_NAME.test(title)))return possibleMembers;
  return [];
 }
@@ -150,12 +239,12 @@ export function discoverNpcProfilesDetailed(worldSources=[]){
  const candidates=[],reviewEntries=[],seenReviewEntries=new Set();let entryCount=0,matchedCount=0,emptyCount=0;
  for(const source of worldSources){
   if(!source||!source.name)continue;
-  const entries=normalizeWorldEntries(source.data);
+  const entries=normalizeWorldEntries(source.data),attributeKeys=attributeKeysOf(entries);
   for(let entryIndex=0;entryIndex<entries.length;entryIndex++){
    const entry=entries[entryIndex];if(!entry||typeof entry!=='object')continue;
    const content=entryText(entry);entryCount++;
    if(!content.trim()){emptyCount++;continue;}
-   const direct=candidateData(entry);
+   const direct=candidateData(entry,attributeKeys);
    if(direct.length){matchedCount++;candidates.push(...direct.map(member=>buildCandidate(source,member)));}
    // Unknown items and group entries can have additional people hidden in prose.
    // Review only candidates with human/profile signals; do not send every unrelated lore entry.
