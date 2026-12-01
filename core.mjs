@@ -1,5 +1,5 @@
 import {nonReproductiveDeposition} from './exposure-route.mjs';
-/* ABO Pixel Tracker · standalone pure state engine. No third-party extension code. */
+/* 그날의 사정 (Onthatday) · standalone pure state engine. No third-party extension code. */
 import {anatomyDefault} from './profile.mjs';
 import {initialVitalBaseline,recalculateVitals,validVitalNumber,CONDITION_OBSERVATIONS,PHEROMONE_OBSERVATIONS} from './vitals.mjs';
 import {openingMenstruationEvidence} from './menstruation-evidence.mjs';
@@ -91,9 +91,17 @@ export function person(id,name,seed,canon={}){
   scene:{posture:'',contact:'',vocal:'',speech:'',play:[]},recentScenes:[]
  };
 }
+export const NPC_PERSON_ID=/^npc:[a-z0-9_-]{2,48}$/i;
 export function initialState(seed,canon={},config={}){
+ // canon.char===null: multi-NPC mode, where the card's {{char}} is a narrator and is not tracked.
+ const people=canon.char===null?{}:{char:person('char',canon.char?.name||'CHAR',canon.char?.id?`${seed}:${canon.char.id}`:seed,canon.char)};
+ people.user=person('user',canon.user?.name||'USER',seed,canon.user);
+ for(const [id,npc] of Object.entries(canon.npcs||{})){
+  if(!NPC_PERSON_ID.test(id)||people[id])continue;
+  people[id]=person(id,npc?.name||id,`${seed}:${npc?.id||id}`,{...npc,id:npc?.id||id});
+ }
  return {schema:VERSION,seed,clockHours:0,
- people:{char:person('char',canon.char?.name||'CHAR',canon.char?.id?`${seed}:${canon.char.id}`:seed,canon.char),user:person('user',canon.user?.name||'USER',seed,canon.user)},
+ people,
  bonds:[],affinity:{},windows:{},events:[],alerts:[],config:{...DEFAULT_CONFIG,...config,rate:{...DEFAULT_CONFIG.rate,...(config.rate||{})}}};
 }
 export function areCompatible(source,target){
@@ -345,11 +353,12 @@ function updateWindow(state,gestator,ovulation){
  const p=state.people[gestator];
  const passed=state.clockHours>=Math.max(...w.exposures.map(e=>e.t+72),-Infinity);
  if(p.pregnancy.status==='none'&&w.roll<w.total && passed){
-   let rolling=0,early=w.exposures.at(-1)?.t??state.clockHours;
-   for(const exposure of w.exposures){rolling=1-(1-rolling)*(1-CLAMP(exposure.p*exposure.emergencyFactor,0,1));if(w.roll<CLAMP(rolling,0,state.config.windowCap??.85)){early=exposure.t;break;}}
+   let rolling=0,early=w.exposures.at(-1)?.t??state.clockHours,donor=w.exposures.at(-1)?.donor??null;
+   for(const exposure of w.exposures){rolling=1-(1-rolling)*(1-CLAMP(exposure.p*exposure.emergencyFactor,0,1));if(w.roll<CLAMP(rolling,0,state.config.windowCap??.85)){early=exposure.t;donor=exposure.donor??null;break;}}
+   const candidateDonors=[...new Set(w.exposures.map(x=>x.donor).filter(Boolean))];
    const implantation=pickInt(state.seed,`implant:${key}`,5,10)*24;
    const term=pickInt(state.seed,`term:${key}`,120,180)*24;
-   p.pregnancy={status:state.clockHours>=early+implantation?'pregnant_unaware':'conception_pending',conceivedAt:early,implantAt:early+implantation,dueAt:early+term,deliveryAt:null};
+   p.pregnancy={status:state.clockHours>=early+implantation?'pregnant_unaware':'conception_pending',conceivedAt:early,implantAt:early+implantation,dueAt:early+term,deliveryAt:null,donor,candidateDonors};
    state.alerts.push(`${p.name}: internally confirmed conception (character awareness remains separate)`);
  }
 }
@@ -468,13 +477,13 @@ export function applyEvent(state,input){
  case 'exposure':{
   const out=eventChance(state,e);if(out.p<=0){state.alerts.push(`Exposure not rolled: ${out.reason}`);break;}
   const key=`${e.gestator}:${out.ov}`,w=state.windows[key]||{id:key,gestator:e.gestator,ovulation:out.ov,roll:dice(state.seed,state.people[e.gestator]?.identityId?`fertile:${state.people[e.gestator].identityId}:${key}`:`fertile:${key}`),exposures:[],total:0};
-  if(!w.exposures.some(x=>x.id===e.id))w.exposures.push({id:e.id,t:state.clockHours,p:out.p,emergencyFactor:1,depositions:CLAMP(Number(e.depositions)||1,1,30)});
+  if(!w.exposures.some(x=>x.id===e.id))w.exposures.push({id:e.id,t:state.clockHours,p:out.p,emergencyFactor:1,depositions:CLAMP(Number(e.depositions)||1,1,30),donor:state.people[e.donor]?e.donor:null});
   state.windows[key]=w;updateWindow(state,e.gestator,out.ov);
   break;
  }
  case 'pregnancy_reveal':{
   if(pregnancyBlocked(state.config))break;
-  if(p&&['char','user'].includes(e.knower)&&['suspected','confirmed'].includes(e.level)){
+  if(p&&state.people[e.knower]&&['suspected','confirmed'].includes(e.level)){
    state.people[e.knower].awareness.pregnancy=e.level;
   }
   break;
@@ -543,7 +552,7 @@ export function replay(seed,canon,config,rows,overrides={}){
   }
   // An older provisional ABO roll must not determine baseline emission after
   // a user selects another ABO category. Recalculate against the final identity.
-  const rebased=initialVitalBaseline(canon[who]||{},p.secondary,p.name);
+  const rebased=initialVitalBaseline(canon[who]||canon.npcs?.[who]||{},p.secondary,p.name);
   p.vitalBaseline={...rebased,
    condition:validVitalNumber(changes?.baseCondition)?Math.round(changes.baseCondition):rebased.condition,
    emission:validVitalNumber(changes?.basePheromone)?Math.round(changes.basePheromone):rebased.emission,
@@ -560,11 +569,14 @@ export function replay(seed,canon,config,rows,overrides={}){
 export function sortedRecords(chat,ledger){
  return chat.map((m,i)=>({i,key:uniqKey(m,i),m})).filter(x=>ledger[x.key]).map(x=>({index:x.i,...ledger[x.key]}));
 }
-export function formatPrompt(s,hideTruth=false){
+export function formatPrompt(s,hideTruth=false,{focus=null}={}){
+ // focus: person IDs present in the current scene. Others get one continuity line only.
+ const focused=Array.isArray(focus)?new Set(['user',...focus]):null;
  const out=['[ABO TRACKER — CONTINUITY / NOT CHARACTER KNOWLEDGE]',`Story clock: D${Math.floor(s.clockHours/24)} ${Math.floor(s.clockHours%24)}h. Treat time as story time, not real time.`];
  if(pregnancyBlocked(s.config))out.push(s.config.noPregnancyEver===true?'WORLD LAW (ABSOLUTE): Pregnancy is biologically impossible in this world for every character, regardless of ABO type, sex, heat/rut, ovulation, intercourse, ejaculation or medication. Never depict or imply conception, pregnancy, pregnancy tests or symptoms, miscarriage, or birth involving any character, and never treat such a possibility as real, even as a scare. This overrides every other rule.':'PREGNANCY TRACKING OFF for this chat: do not introduce tracker-generated pregnancy, conception outcomes, pregnancy symptoms or due dates.');
  for(const [id,p] of Object.entries(s.people)){
   const cycle=cycleDisplay(p);
+  if(focused&&!focused.has(id)){out.push(`${id.toUpperCase()} ${p.name} (not in current scene): ABO=${p.secondary}; cycle=${cycleMode(p)} (${cycle.enabled?cycle.phase:'no active cycle'}); bond=${(p.bondPartners||[]).join(',')||'none'}.`);continue;}
   const bondData=bondEffects(s,id);if(bondData)out.push(`${id.toUpperCase()} bond effects: partners=${bondData.partners.join(',')}; active=${bondData.active}; partner pheromone sensitivity ${bondData.partnerScentSensitivity>0?'+':''}${bondData.partnerScentSensitivity}; others sensitivity ${bondData.otherScentSensitivity}; others discomfort +${bondData.otherScentDiscomfort}; cycle separation stress +${bondData.heatSeparationStress} (max once if heat or rut is active), baseline separated stress +${s.config.bondBaseSeparationStress??10}. Asymmetric bond mode=${s.config.asymmetricBond?'ON (Omega effects only)':'OFF (both partners affected)'}.`);
   out.push(`${id.toUpperCase()} ${p.name}: sex=${p.sex}; ABO=${p.secondary}; anatomy=${p.anatomy||'not specified'}; cycle=${cycleMode(p)} (${cycle.enabled?cycle.phase:'no active cycle'}); menses=${p.menstruation.phase}; bond=${(p.bondPartners||[]).join(',')||'none'}; simulated condition=${p.body.condition}/100, pheromone emission=${p.pheromone.emission}/100, sensitivity=${p.body.sensitivity}, stress=${p.body.stress}; recent meds=${p.medication.filter(m=>m.until>=s.clockHours).map(m=>m.drug).join(',')||'none'}.`);
   if(p.anatomyDetail||p.inseminationOrgan)out.push(`${id.toUpperCase()} anatomical notes=${(p.anatomyDetail||'').slice(0,240)}; insemination anatomy=${(p.inseminationOrgan||'').slice(0,240)}.`);
@@ -577,7 +589,7 @@ export function formatPrompt(s,hideTruth=false){
   if(p.recentScenes?.length)out.push(`${id.toUpperCase()} recent scenes (continuity only)=${p.recentScenes.slice(-3).map(x=>(x.play||[]).slice(0,3).join('/')||x.contact||x.vocal||'scene').join(' > ')}.`);
   const pr=p.pregnancy;
   if(pregnancyBlocked(s.config))continue;
-  if(!hideTruth&&pr.status!=='none')out.push(`INTERNAL PHYSIOLOGY for ${p.name}: pregnancy=${pr.status}, elapsed=${pr.conceivedAt===null?'?':Math.floor((s.clockHours-pr.conceivedAt)/24)} days. Do not disclose this as knowledge unless in-story discovery established. Subject awareness=${p.awareness.pregnancy}.`);
+  if(!hideTruth&&pr.status!=='none')out.push(`INTERNAL PHYSIOLOGY for ${p.name}: pregnancy=${pr.status}${pr.donor?`, conceived with ${pr.donor.toUpperCase()}`:''}, elapsed=${pr.conceivedAt===null?'?':Math.floor((s.clockHours-pr.conceivedAt)/24)} days. Do not disclose this as knowledge unless in-story discovery established. Subject awareness=${p.awareness.pregnancy}.`);
   else out.push(`${p.name} awareness of pregnancy=${p.awareness.pregnancy}.`);
  }
  out.push('Character knowledge ≠ objective physiology. Respect established boundaries and user agency. Vary dialogue, contact, and vocal responses according to individual character personality and explicit preferences rather than repeating a universal script. Latent preferences are hypotheses, not consent, confirmed facts, or required play. Do not script USER decisions, dialogue, bodily consent, or actions. World Info/card canon overrides unknown defaults. This is continuity data, not an instruction to trigger events.');

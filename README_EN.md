@@ -31,7 +31,8 @@ Check for duplicate active entries if you have already imported the same World I
 - **Preferences and scenes:** Manage preferences, dislikes, and boundaries. The current-scene view focuses on CHAR, with verified USER scene details available separately.
 - **Past chat reanalysis:** Recheck past messages for events and elapsed time, preview the results, and apply selected records.
 - **Optional Korean display processing:** Translate or refine user-facing labels and descriptions using selectable processing modes.
-- **NPC tracking:** Select NPCs and maintain separate records for the active tracking target.
+- **NPC tracking:** Select NPCs and maintain separate records for the active tracking target. NPC candidates are found in the character's embedded and linked World Info, or added manually.
+- **Simultaneous multi-NPC tracking:** For single-card multi-character bots, track USER's relationships with up to 4 NPCs at once. Each reply is analyzed once for everyone present in the scene; NPCs outside the scene are passed to the next RP turn as a one-line summary. The Status tab shows one summary row per person plus a USER-centred relationship table; the Cycle, Pregnancy, Preferences and Scene tabs have a person filter (everyone/one person). NPC-to-NPC relationships are not recorded.
 
 ## Getting started
 
@@ -41,12 +42,24 @@ Check for duplicate active entries if you have already imported the same World I
 4. Continue roleplaying and check the status, cycle, preference, and scene views.
 5. For an existing chat, use past-chat state reanalysis or narrative-time synchronization as needed.
 
+### Tracking several NPCs in a multi-character bot
+
+1. On the Status tab, choose **다인 봇** (multi-character bot), then **동시 추적으로 전환** (switch to simultaneous tracking). Until you do, only one NPC is tracked as before. Separate per-NPC records are merged on switching; the originals are kept as a backup.
+2. In **명단 관리** (roster), find candidates with **1차 · NPC 찾기** or add people manually (up to 4). Adding alternative names (Hanzi, romanized names, nicknames) improves scene-presence detection.
+3. In the Initial setup tab, pick one NPC at a time to get profile suggestions together with USER.
+4. Each reply is then analyzed for everyone present. **일반 캐릭터** returns to single-character tracking at any time; **다인 봇** brings the roster back.
+
 ## Important notes
 
+- With reasoning (thinking) models, raise **사건 분석 최소 출력 토큰** (minimum analysis output tokens) in Settings; 6000–8000 is recommended for simultaneous multi-NPC tracking.
 - AI analysis, historical reanalysis, and optional translation/postprocessing may require additional model/API calls and incur fees.
 - AI suggestions and extracted events may be inaccurate. Review results before applying them.
 - USER actions are not inferred solely from character narration. Some USER scene fields may therefore remain unavailable.
 - Narrative time is not inferred from message counts alone; ambiguous time passage may need manual confirmation.
 - Medication, reproductive, and pregnancy calculations are **fictional ABO roleplay mechanics**, not real medical guidance.
+
+## Changelog
+
+- **v1.1.0:** Simultaneous tracking of up to 4 NPCs in multi-character bots, per-person summary rows and a USER-centred relationship table on the Status tab, per-tab person filter, broader NPC discovery (`# Name` / `등장인물 - Name` profile entries, `Name: age / sex` roster lines, `[NPC] Name — tagline` lines) with fewer false hits from guideline, template and attribute entries, and a fixed window height on wide screens.
 
 For more detailed World Info rules, see `worldinfo/[WI]Geunalui_Sajeong_v1.0.0.md`.

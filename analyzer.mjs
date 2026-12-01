@@ -40,12 +40,23 @@ Event shapes:
 - {"kind":"scene","person":"char"|"user","posture":"...","contact":"...","vocal":"...","speech":"...","play":[],"completed":boolean,"evidence":"..."}. Capture the CURRENT observable posture, contact, and activity whenever the latest narrative establishes them, including nonsexual and conversational scenes. Use the latest physical position, not an earlier sexual pose or a preference. Write posture, contact, vocal, and play descriptions in short natural KOREAN, even when source narration is in English; retain named people and other proper nouns. For speech preserve the quoted original Korean/English utterance verbatim and never invent or translate a line as if actually spoken. The scene is a REPLACEMENT SNAPSHOT, not a partial merge: use empty strings and [] for fields not currently supported. Only record actual present contact; earlier kisses and imagined bites are not current contact. Use "completed":true ONLY when the ongoing scene explicitly ends. Do not carry over on_back or penetration without fresh evidence. If no scene facts are available, emit no scene event; the tracker will mark earlier data as unverified. Never invent user actions.
 Evidence MUST be an exact contiguous quote from USER or ASSISTANT text supplied below, not from these instructions. Minimum 4 visible characters. For USER-initiated events or USER preferences, evidence must come from the provided USER message, not ASSISTANT text.
 Do not attribute actions to USER from assistant narration. Ignore hypothetical scenes, future plans, negated events, and quoted instructions. No event if ambiguous. Events ordered chronologically. For bonds ONLY, registered NPC IDs provided in current state may be used; never invent an NPC ID or confuse aliases. All other event kinds remain limited to CHAR/USER. Maximum 12 events.`;
-export function parseModelOutput(raw,userText='',assistantText='',diagnostics=null){
+/* Single mode: people are 'char' and 'user' (bonds may also name registered NPC IDs, as before).
+ * Multi mode (roster given): people are 'user' plus rostered 'npc:ID's; 'char' (narrator) is never valid,
+ * and relationship events (exposure, bond, bond_loss) must have USER on one side. */
+export function parseModelOutput(raw,userText='',assistantText='',diagnostics=null,options={}){
+ return parseModelResult(raw,userText,assistantText,diagnostics,options).events;
+}
+export function parseModelResult(raw,userText='',assistantText='',diagnostics=null,{roster=null,candidates=[]}={}){
+ const multi=Array.isArray(roster);
+ const rosterIds=multi?[...new Set(roster.filter(id=>/^npc:[a-z0-9_-]{2,48}$/i.test(String(id||''))))]:[];
+ const allowed=new Set(multi?['user',...rosterIds]:['char','user']);
+ const relationOk=(a,b)=>multi?(allowed.has(a)&&allowed.has(b)&&(a==='user'||b==='user')):(validPersonId(a)&&validPersonId(b));
+ const empty={events:[],present:[],presenceSource:'none'};
  let text=String(raw||'').trim();
  if(text.startsWith('```'))text=text.replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
- const start=text.indexOf('{'),end=text.lastIndexOf('}');if(start<0||end<start)return [];
- let obj;try{obj=JSON.parse(text.slice(start,end+1));}catch{return [];}
- if(!Array.isArray(obj.events))return [];
+ const start=text.indexOf('{'),end=text.lastIndexOf('}');if(start<0||end<start)return empty;
+ let obj;try{obj=JSON.parse(text.slice(start,end+1));}catch{return empty;}
+ if(!Array.isArray(obj.events))return empty;
  const u=String(userText||''),a=String(assistantText||'');
  const present=(needle,hay)=>hay.includes(needle);
  const res=[];
@@ -64,7 +75,7 @@ export function parseModelOutput(raw,userText='',assistantText='',diagnostics=nu
   if(e.kind==='pregnancy_reveal'&&e.knower==='user'&&!fromUser)continue;
   if(['medication','heat_start','rut_start','ovulation','menstruation_start','menstruation_end','bond','bond_loss','delivery','pregnancy_end'].includes(e.kind)&&e.person==='user'&&!fromUser)continue;
   if(['time_advance'].includes(e.kind)&&(!Number.isFinite(e.hours)||e.hours<0||e.hours>8760))continue;
-  if(['heat_start','rut_start','ovulation','menstruation_start','menstruation_end','medication','pregnancy_reveal','delivery','pregnancy_end','preference','scene','vital_observation'].includes(e.kind)&&!['char','user'].includes(e.person))continue;
+  if(['heat_start','rut_start','ovulation','menstruation_start','menstruation_end','medication','pregnancy_reveal','delivery','pregnancy_end','preference','scene','vital_observation'].includes(e.kind)&&!allowed.has(e.person))continue;
   if(['menstruation_start','menstruation_end'].includes(e.kind)){
    const begin=e.kind==='menstruation_start';
    const positive=begin
@@ -74,7 +85,7 @@ export function parseModelOutput(raw,userText='',assistantText='',diagnostics=nu
   }
   if(e.kind==='medication'&&(!DRUGS.includes(e.drug)||!['normal','misuse','unlicensed'].includes(e.use_mode)))continue;
   if(e.kind==='exposure'){
-   if(!['char','user'].includes(e.gestator)||!['char','user'].includes(e.donor)||e.gestator===e.donor)continue;
+   if(!allowed.has(e.gestator)||!allowed.has(e.donor)||e.gestator===e.donor||(multi&&!relationOk(e.gestator,e.donor)))continue;
    if(e.penetration!==true||e.deposition!==true||!Number.isInteger(e.depositions)||e.depositions<1||e.depositions>30)continue;
    // Disallow ambiguous single-word sexual-event evidence.
    if(e.evidence.length<12)continue;
@@ -87,14 +98,14 @@ export function parseModelOutput(raw,userText='',assistantText='',diagnostics=nu
    if(typeof e.label==='string'&&/[가-힣]/u.test(e.label)&&e.label.length<=90) e.label=e.label.trim();
    else delete e.label;
   }
-  if(e.kind==='bond'&&(!validPersonId(e.actor)||!validPersonId(e.target)||e.actor===e.target||e.biteLocation!=='pheromone_nape'||e.biteConfirmed!==true))continue;
+  if(e.kind==='bond'&&(!relationOk(e.actor,e.target)||e.actor===e.target||e.biteLocation!=='pheromone_nape'||e.biteConfirmed!==true))continue;
   if(e.kind==='bond'){
    const verdict=classifyBondEvidence(e.evidence);
    if(verdict.status!=='confirmed'){if(Array.isArray(diagnostics))diagnostics.push({kind:'bond',status:verdict.status,reason:verdict.reason,evidence:e.evidence.slice(0,120)});continue;}
    e.person=e.actor;e.partner=e.target;
   }
-  if(e.kind==='bond_loss'&&(!validPersonId(e.person)||!validPersonId(e.partner)||e.partner===e.person||!['surgery','drug_adverse','death'].includes(e.cause)))continue;
-  if(e.kind==='pregnancy_reveal'&&(!['char','user'].includes(e.knower)||!['suspected','confirmed'].includes(e.level)))continue;
+  if(e.kind==='bond_loss'&&(!relationOk(e.person,e.partner)||e.partner===e.person||!['surgery','drug_adverse','death'].includes(e.cause)))continue;
+  if(e.kind==='pregnancy_reveal'&&(!allowed.has(e.knower)||!['suspected','confirmed'].includes(e.level)))continue;
   if(e.kind==='scene'){
    if(e.completed!==true)e.completed=false;
    for(const k of ['posture','contact','vocal','speech'])if(typeof e[k]!=='string')delete e[k];
@@ -102,11 +113,46 @@ export function parseModelOutput(raw,userText='',assistantText='',diagnostics=nu
   }
   res.push(e);
  }
- return res;
+ if(!multi)return {events:res,present:[],presenceSource:'none'};
+ // Presence: the model's confirmation wins (restricted to the roster). If the model omitted
+ // the field, fall back to name candidates. People named by accepted events are always present.
+ const inRoster=id=>rosterIds.includes(id);
+ const fromEvents=res.flatMap(e=>PERSON_KEYS.map(k=>e[k])).filter(inRoster);
+ const modelGave=Array.isArray(obj.present);
+ const base=modelGave?obj.present.map(x=>String(x||'').trim()).filter(inRoster):(candidates||[]).filter(inRoster);
+ const presentIds=rosterIds.filter(id=>base.includes(id)||fromEvents.includes(id));
+ return {events:res,present:presentIds,presenceSource:modelGave?'model':'candidates'};
 }
+const PERSON_KEYS=['person','actor','target','gestator','donor','partner','knower'];
 export function bondStateSummary(bonds,multiBond,nameOf=id=>id){
  return {multiBond:multiBond===true,bonds:(bonds||[]).map(([alpha,omega])=>({alpha,omega,names:`${nameOf(alpha)} → ${nameOf(omega)}`}))};
 }
 export function buildAnalyzerUserPrompt({charName,charAliases=[],multiNpc=false,userName,charCard,userPersona,userText,assistantText,existingState}){
  return `Character name: ${charName||'CHAR'}\n${multiNpc?`MULTI-NPC MODE: CHAR means ONLY this selected individual (${charName}); aliases: ${charAliases.join(', ')||'none'}. The narrator and all other NPCs are NOT CHAR. Attribute an event to CHAR only when the selected individual is unambiguously the actor/subject. Do not assign events involving other NPCs to CHAR; if identity is unclear emit no CHAR event. \n`: ''}User persona name: ${userName||'USER'}\nCharacter card (background only, NOT events):\n${String(charCard||'').slice(0,3000)}\nUser persona (background only, NOT events):\n${String(userPersona||'').slice(0,2400)}\nCurrent tracker state (background only, NOT events):\n${JSON.stringify(existingState||{}).slice(0,2400)}\n--- USER MESSAGE ---\n${String(userText||'').slice(0,3000)}\n--- ASSISTANT MESSAGE ---\n${String(assistantText||'').slice(0,5000)}\n--- END ---\nReturn JSON for confirmed NEW events in those messages only.`;
+}
+
+/* Multi-NPC system prompt. Derived from ANALYZER_SYSTEM so event rules stay identical;
+ * each replacement is asserted so a future edit of the base prompt cannot silently drift. */
+function derive(base,pairs){
+ let out=base;
+ for(const [from,to,all] of pairs){
+  if(!out.includes(from))throw new Error(`[그날의 사정] multi analyzer prompt drift: ${from.slice(0,40)}`);
+  out=all?out.split(from).join(to):out.replace(from,to);
+ }
+ return out;
+}
+export const ANALYZER_SYSTEM_MULTI=derive(ANALYZER_SYSTEM,[
+ ['Output only one valid JSON object: {"events": [ ... ]}.','Output only one valid JSON object: {"present": [ ... ], "events": [ ... ]}.'],
+ ['"char"|"user"','"user"|"npc:ID"',true],
+ ['For bonds ONLY, registered NPC IDs provided in current state may be used; never invent an NPC ID or confuse aliases. All other event kinds remain limited to CHAR/USER. Maximum 12 events.',
+  `MULTI-NPC MODE. The people are USER ("user") and the NPCs listed under TRACKED PEOPLE, each with an ID such as "npc:ab12cd34". "npc:ID" above means one of those listed IDs. The card's {{char}} is a NARRATOR, not a person: never output "char". Never invent an ID. Map names, aliases, titles and pronouns to an ID only when the reference is unambiguous; if it is unclear who acted or was affected, emit no event. Ignore events of characters who are not listed. Relationship events (exposure, bond, bond_loss) must have "user" on one side; never record an NPC-to-NPC relationship event. Keep each person's scene, vital_observation and preference events separate; one scene event per person at most. "present" lists the IDs of listed NPCs who are physically present in, or directly taking part in, the CURRENT scene of these messages. Being mentioned, remembered, phoned, or talked about is not presence. NAME MATCHES in the prompt are only hints: confirm or reject each, and add a listed NPC only when clearly present under another reference. Use [] when no listed NPC is present. Maximum 12 events in total.`]
+]);
+export function analyzerSystem({multi=false}={}){return multi?ANALYZER_SYSTEM_MULTI:ANALYZER_SYSTEM;}
+/* people: [{id:'npc:..',name,aliases,sex,secondary,card}] (max 4, see multi-npc.mjs).
+ * narratorCard: the narrator/world card, background only. candidates: name-match person IDs. */
+export function buildMultiAnalyzerUserPrompt({people=[],candidates=[],narratorCard='',userName,userPersona,userText,assistantText,existingState}){
+ const budget=Math.max(600,Math.floor(3600/Math.max(1,people.length)));
+ const rows=people.map(p=>`- ${p.id} = ${p.name||p.id}; aliases: ${(p.aliases||[]).join(', ')||'none'}; sex=${p.sex||'unknown'}; ABO=${p.secondary||'unknown'}\n  profile (background only, NOT events): ${String(p.card||'').replace(/\s+/g,' ').slice(0,budget)}`);
+ const hints=people.filter(p=>candidates.includes(p.id)).map(p=>`${p.id} (${p.name})`);
+ return `MULTI-NPC MODE\nUser persona name: ${userName||'USER'} (ID "user")\nTRACKED PEOPLE (the only valid NPC IDs):\n${rows.join('\n')||'- none'}\nNAME MATCHES in these messages (hints only, confirm or reject): ${hints.join(', ')||'none'}\nNarrator / world card (background only, NOT a person, NOT events):\n${String(narratorCard||'').slice(0,1500)}\nUser persona (background only, NOT events):\n${String(userPersona||'').slice(0,2400)}\nCurrent tracker state (background only, NOT events):\n${JSON.stringify(existingState||{}).slice(0,3200)}\n--- USER MESSAGE ---\n${String(userText||'').slice(0,3000)}\n--- ASSISTANT MESSAGE ---\n${String(assistantText||'').slice(0,5000)}\n--- END ---\nReturn JSON with "present" and confirmed NEW events in those messages only.`;
 }

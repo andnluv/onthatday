@@ -1,4 +1,4 @@
-/* ABO Pixel Tracker 0.3.0 – independent retro UI, accessible day/night color palettes.
+/* 그날의 사정 (Onthatday) – independent retro UI, accessible day/night color palettes.
    Pretendard is an optional remote web font; OS sans-serif fallbacks work offline. */
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css');
 /* Entry points live in SillyTavern's own extension menu/settings, never on top of chat. */
@@ -250,3 +250,44 @@
 #abop-extension-menu-entry>span{display:inline-block!important;position:static!important;transform:none!important}
 #abop-extension-menu-entry>.extensionsMenuExtensionButton{flex:0 0 auto;width:1.25em;text-align:center}
 #abop-extension-menu-entry>.abop-menu-entry-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* v2 simultaneous tracking: roster rows and the manual upgrade box (stage 3a; full layout in 3b). */
+#abop-panel .abop-roster{margin-bottom:10px}
+#abop-panel .abop-roster-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#abop-panel .abop-roster-row .abop-actions{margin:0 0 0 auto}
+#abop-panel .abop-npc-upgrade{margin-top:12px;padding:12px;border:1px solid var(--ab-mint);background:var(--ab-card)}
+/* 1.0.2 stage 3b: v2 summary rows, USER relationship table, per-person filter */
+#abop-panel .abop-person-row{margin:0;border-bottom:1px dotted var(--ab-soft-line)}
+#abop-panel .abop-person-row>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 2px;color:var(--ab-text);font-size:13px;font-weight:600;list-style:none}
+#abop-panel .abop-person-row>summary::-webkit-details-marker{display:none}
+#abop-panel .abop-person-row>summary::before{content:'▸';color:var(--ab-mint);width:10px}
+#abop-panel .abop-person-row[open]>summary::before{content:'▾'}
+#abop-panel .abop-row-tag{border:1px solid var(--ab-line);background:var(--ab-tag-bg);color:var(--ab-lilac);font-size:10px;padding:1px 5px;letter-spacing:.4px}
+#abop-panel .abop-row-name{color:var(--ab-heading);font-size:14px}
+#abop-panel .abop-row-stats{flex-basis:100%;padding-left:18px;color:var(--ab-muted);font-size:12px;font-weight:500}
+#abop-panel .abop-person-row .abop-menses-tag{border:1px solid;padding:1px 5px;font-size:11px}
+#abop-panel .abop-presence{border:1px solid var(--ab-line);padding:1px 6px;font-size:11px;font-weight:650;color:var(--ab-secondary)}
+#abop-panel .abop-presence-in{border-color:var(--ab-mint);color:var(--ab-mint)}
+#abop-panel .abop-presence-out{border-style:dashed;opacity:.8}
+#abop-panel .abop-person-embedded{margin:0 0 12px;background:var(--ab-raised);box-shadow:none}
+#abop-panel .abop-filterbar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+#abop-panel button.abop-chip[data-action]{padding:5px 11px;margin:0;font-size:12px;font-weight:650;background:var(--ab-control);border-radius:14px}
+#abop-panel button.abop-chip.selected[data-action]{background:var(--ab-mint);border-color:var(--ab-mint);color:var(--ab-bg)}
+#abop-panel .abop-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:4px 0 8px}
+#abop-panel .abop-reltable{border-collapse:collapse;min-width:560px;width:100%;font-size:12px}
+#abop-panel .abop-reltable th,#abop-panel .abop-reltable td{border-bottom:1px dotted var(--ab-soft-line);padding:7px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+#abop-panel .abop-reltable thead th{color:var(--ab-lilac);font-weight:700;white-space:nowrap;border-bottom:1px solid var(--ab-line)}
+#abop-panel .abop-reltable tbody th{color:var(--ab-heading);white-space:nowrap}
+#abop-panel .abop-roster-manage{margin:0 0 14px}
+#abop-panel .abop-roster-manage>summary{padding:8px 0}
+/* Narrow screens: each NPC becomes a stacked block instead of a sideways-scrolling table. */
+@media(max-width:560px){
+  #abop-panel .abop-reltable{min-width:0}
+  #abop-panel .abop-reltable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #abop-panel .abop-reltable tr{display:block;padding:8px 0;border-bottom:1px solid var(--ab-line)}
+  #abop-panel .abop-reltable th,#abop-panel .abop-reltable td{display:flex;gap:10px;border:0;padding:3px 2px}
+  #abop-panel .abop-reltable tbody th{font-size:13px;padding-bottom:5px}
+  #abop-panel .abop-reltable td::before{content:attr(data-label);flex:0 0 96px;color:var(--ab-secondary)}
+}
+/* Fixed window height on wide screens: switching tabs or person filters must not resize/move the dialog
+   (narrow screens already use a fixed 96vh / visual-viewport height). */
+@media(min-width:721px){#abop-panel .abop-window{height:min(90vh,920px)}}
