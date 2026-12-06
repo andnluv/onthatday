@@ -4,7 +4,7 @@ import {replay,uniqKey,formatPrompt} from './core.mjs';
 import {personIdForTarget,remapEvent,migrateLegacyLedgers,buildMultiCanon,buildMultiOverrides,multiRecords,addToRoster,removeFromRoster,upgradeTracking,presenceCandidates,ROSTER_LIMIT} from './multi-npc.mjs';
 
 const T=(id,name,secondary,sex='male',aliases=[])=>({id,name,card:`이름: ${name}`,source:'test',aliases,sex,secondary,anatomy:null,overrides:{}});
-const targets={npc_aaaa1111:T('npc_aaaa1111','시엘 로웬','alpha'),npc_bbbb2222:T('npc_bbbb2222','하유리','alpha','female',['유리']),npc_cccc3333:T('npc_cccc3333','조조','beta'),npc_dddd4444:T('npc_dddd4444','관우','alpha'),npc_eeee5555:T('npc_eeee5555','여포','alpha')};
+const targets={npc_aaaa1111:T('npc_aaaa1111','시엘 로웬','alpha'),npc_bbbb2222:T('npc_bbbb2222','하유리','alpha','female',['유리']),npc_cccc3333:T('npc_cccc3333','하조','beta'),npc_dddd4444:T('npc_dddd4444','도윤','alpha'),npc_eeee5555:T('npc_eeee5555','무강','alpha')};
 const chat=[{mes:'a'},{mes:'b'},{mes:'c'}];
 const key=i=>uniqKey(chat[i],i);
 

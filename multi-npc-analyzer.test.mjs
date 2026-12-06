@@ -6,10 +6,10 @@ import {personIdForTarget,buildMultiCanon,buildMultiOverrides,multiRecords,prese
 import {buildMultiHistoryCandidates,appendMultiHistorySelections,applyHistoryPresence,countHistoryStateEvents} from './history-state.mjs';
 
 const T=(id,name,secondary,sex='male',aliases=[])=>({id,name,card:`이름: ${name}. 성격 설명 `.repeat(40),source:'test',aliases,sex,secondary,anatomy:null,overrides:{}});
-const targets={npc_aaaa1111:T('npc_aaaa1111','시엘 로웬','alpha','male',['시엘']),npc_bbbb2222:T('npc_bbbb2222','하유리','alpha','female',['유리']),npc_cccc3333:T('npc_cccc3333','조조','beta')};
+const targets={npc_aaaa1111:T('npc_aaaa1111','시엘 로웬','alpha','male',['시엘']),npc_bbbb2222:T('npc_bbbb2222','하유리','alpha','female',['유리']),npc_cccc3333:T('npc_cccc3333','하조','beta')};
 const roster=['npc_aaaa1111','npc_bbbb2222','npc_cccc3333'];
 const ids=roster.map(personIdForTarget);
-const [CIEL,YURI,JOJO]=ids;
+const [CIEL,YURI,HAJO]=ids;
 const A='시엘이 그녀의 안쪽 깊숙이 사정했고 정액이 안에 그대로 남았다. 유리는 문가에 기대 서 있었다. 시엘이 뒷목을 깊게 물었다.';
 const U='나는 시엘의 어깨를 붙잡았다.';
 const J=o=>JSON.stringify(o);
@@ -32,7 +32,7 @@ test('multi user prompt lists IDs, splits card budget and marks name hints',()=>
  const people=analyzerPeople(targets,roster);
  const cand=presenceCandidates(A,targets,roster);
  assert.deepEqual(cand,[CIEL,YURI]);
- const p=buildMultiAnalyzerUserPrompt({people,candidates:cand,narratorCard:'세계관',userName:'코레',userText:U,assistantText:A,existingState:{}});
+ const p=buildMultiAnalyzerUserPrompt({people,candidates:cand,narratorCard:'세계관',userName:'민서',userText:U,assistantText:A,existingState:{}});
  for(const id of ids)assert.ok(p.includes(`- ${id} = `));
  assert.match(p,new RegExp(`NAME MATCHES.*${CIEL} \\(시엘 로웬\\), ${YURI} \\(하유리\\)`));
  assert.ok(!p.includes('Character name:'));
@@ -59,8 +59,8 @@ test('multi parse: roster IDs only, narrator rejected, USER-centred relations on
 });
 
 test('presence: events imply presence; missing field falls back to name candidates',()=>{
- const withEvent=parseModelResult(J({present:[],events:[{kind:'scene',person:JOJO,posture:'앉음',evidence:'유리는 문가에'}]}),U,A,null,{roster:ids});
- assert.deepEqual(withEvent.present,[JOJO]);
+ const withEvent=parseModelResult(J({present:[],events:[{kind:'scene',person:HAJO,posture:'앉음',evidence:'유리는 문가에'}]}),U,A,null,{roster:ids});
+ assert.deepEqual(withEvent.present,[HAJO]);
  const missing=parseModelResult(J({events:[]}),U,A,null,{roster:ids,candidates:[YURI,'npc:zzzz9999']});
  assert.deepEqual(missing.present,[YURI]);
  assert.equal(missing.presenceSource,'candidates');
@@ -70,7 +70,7 @@ test('presence: events imply presence; missing field falls back to name candidat
 test('scene freshness: every rostered NPC and USER without a new scene is unverified',()=>{
  const ev=[{kind:'scene',person:YURI}];
  const out=unverifiedSceneEvents(ev,roster,{hasUserText:true,idFor:n=>`k:${n}`,sceneId:'k'});
- assert.deepEqual(out.map(e=>e.person),[CIEL,JOJO,'user']);
+ assert.deepEqual(out.map(e=>e.person),[CIEL,HAJO,'user']);
  assert.deepEqual(out.map(e=>e.id),['k:1','k:2','k:3']);
 });
 
@@ -80,13 +80,13 @@ test('end to end: parsed multi events replay per NPC and presence focuses the pr
  const r=parseModelResult(J({present:[CIEL,YURI],events:[{kind:'exposure',gestator:'user',donor:CIEL,penetration:true,deposition:true,depositions:2,evidence:'시엘이 그녀의 안쪽 깊숙이 사정했고'}]}),U,A,null,{roster:ids});
  const events=[...r.events.map((e,i)=>({...e,id:`${key}:${i}`})),...unverifiedSceneEvents(r.events,roster,{idFor:n=>`${key}:${n}`})];
  const ledger={[key]:withPresence({analyzed:true,events,manual:[],personaId:'p'},r.present)};
- const user={name:'코레',sex:'female',secondary:'omega'};
+ const user={name:'민서',sex:'female',secondary:'omega'};
  const s=replay('seed',buildMultiCanon(user,targets,roster),{},multiRecords(chat,ledger,roster,'p'),buildMultiOverrides({},targets,roster));
  assert.ok(!s.people.char);
  const focus=scenePresence(chat,ledger,roster,'p');
  assert.deepEqual(focus,[CIEL,YURI]);
  const prompt=formatPrompt(s,false,{focus});
- assert.match(prompt,new RegExp(`${JOJO.toUpperCase()} 조조 \\(not in current scene\\)`));
+ assert.match(prompt,new RegExp(`${HAJO.toUpperCase()} 하조 \\(not in current scene\\)`));
  assert.ok(!prompt.includes(`${CIEL.toUpperCase()} 시엘 로웬 (not in current scene)`));
  assert.equal(scenePresence(chat,{},roster,'p'),null);
  assert.equal(scenePresence(chat,ledger,roster,'other'),null);
@@ -111,6 +111,6 @@ test('history rescan on the unified ledger: per-NPC facts are distinct, re-runs 
  assert.equal(applyHistoryPresence(ledger,sources,results,'p'),1);
  assert.deepEqual(ledger[key].present,[CIEL,YURI]);
  // additions only: an existing presence is never replaced
- assert.equal(applyHistoryPresence(ledger,sources,{[key]:{events:[],present:[JOJO]}},'p'),0);
+ assert.equal(applyHistoryPresence(ledger,sources,{[key]:{events:[],present:[HAJO]}},'p'),0);
  assert.deepEqual(ledger[key].present,[CIEL,YURI]);
 });
