@@ -26,10 +26,10 @@ function commentName(entry){
  if(known)return cleanName(known[1]);
  const bracket=comment.match(/^\[[^\]]{1,40}\]\s*(.+)$/u);
  if(bracket&&PROFILE_MARKER.test(entryText(entry)))return cleanName(bracket[1]);
- // Content tags: "[NPC: 이름 | …]" and (Hunter AETERNA style) "[NPC] 이름 | …" on the first line.
+ // Content tags: "[NPC: 이름 | …]" and (tag style) "[NPC] 이름 | …" on the first line.
  const npc=entryText(entry).match(/^\s*\[\s*NPC\s*(?::\s*([^|\]\n]+)|\]\s*([^|\n]+))/i);
  if(!npc)return '';
- // "[NPC] 하유리 河瑜璃 Ha Yuri 「자애의 성녀」 — …": the comment "[NDAS 학생] 하유리" holds the short name.
+ // "[NPC] 윤가람 尹嘉嵐 Yun Garam 「새벽의 기사」 — …": the comment "[학원 학생] 윤가람" holds the short name.
  // Only lines with an em-dash tagline are shortened; "[NPC] 이름 (코드) | …" (UMBRA) keeps its 3c result.
  const line=String(npc[1]??npc[2]).trim();
  if(!/\s[—–]\s/u.test(line))return cleanName(line);
@@ -100,9 +100,9 @@ function titleName(entry){
  const match=heading.match(CHARACTER_LABEL);
  return cleanName(match?match[1]:heading);
 }
-/* 三國志-style entries: the first line is a single-# heading with the person's name, followed by
+/* Heading-style entries: the first line is a single-# heading with the person's name, followed by
  * prose (no "Name:" fields). Accepted only when the entry title names the same person and the
- * prose has personal signals, so lore headings (# 낙양, # 삼국시대) stay excluded. */
+ * prose has personal signals, so lore headings (# 은성, # 분열시대) stay excluded. */
 const PERSON_PROSE=/(?:^|[\s,.(])(?:자|字|호|號)\s*(?:는|은|[:：])|출신|성격|외모|말투|나이|\d{1,3}\s*세(?![가-힣])|남성|여성|\b(?:male|female)\b/imu;
 function leadHeadingPerson(entry){
  const content=entryText(entry),first=content.split(/\r?\n/).find(line=>line.trim());
@@ -114,7 +114,7 @@ function leadHeadingPerson(entry){
  if(title&&!title.includes(identityName(name)))return null;
  return {name,aliases:paren?[paren[2].trim()]:[]};
 }
-/* 三國志 (revised) style: entry title "# 관우", body "# GUAN YU (關羽)" + "Courtesy name: Yunchang (雲長)"
+/* English profile style: entry title "# 도윤", body "# RYU DOYUN (柳道允)" + "Courtesy name: Hyeonbo (玄甫)"
  * + "- Sex: Male" bullets. The title is the display name; the body heading and courtesy name
  * become aliases. Bulleted "- Key: value" lines are attributes, never people. */
 const TITLE_HEADING=/^#\s*([^#\n]{1,40})$/u;
@@ -124,13 +124,13 @@ function splitAlias(raw){
  const v=String(raw||'').trim(),m=v.match(/^(.+?)\s*[(（]([^()（）]{1,30})[)）]\s*$/u);
  return (m?[m[1],m[2]]:[v]).map(x=>x.trim()).filter(Boolean);
 }
-/* 강호유람록 style: entry title "등장인물 - 구야", body "## 구야 (久夜) / Guya" + "- Age: …". */
+/* Martial-world style: entry title "등장인물 - 묵연", body "## 묵연 (墨淵) / Mukyeon" + "- Age: …". */
 const LABELLED_TITLE=/^(?:등장인물|인물|NPC|캐릭터|Character)\s*[-–—:：]\s*([^\n]{1,40})$/iu;
 function titledProfilePerson(entry){
  const comment=String(entry?.comment||entry?.name||'').trim();
  const labelled=comment.match(LABELLED_TITLE);
  const t=labelled||comment.match(TITLE_HEADING);if(!t)return null;
- // No GROUP_NAME check: names such as 조조 end in 조 like "A조" teams. Person signals decide.
+ // No GROUP_NAME check: names such as 하조 end in 조 like "A조" teams. Person signals decide.
  const name=cleanName(t[1]);if(!name||NOT_PERSON_TITLE.test(name))return null;
  const content=entryText(entry),first=content.split(/\r?\n/).find(line=>line.trim())?.trim()||'';
  const head=first.match(labelled?/^#{1,3}\s+([^#\n]{1,80})$/u:/^#\s+([^#\n]{1,80})$/u);if(!head)return null;
@@ -154,7 +154,7 @@ function candidateData(entry,attributeKeys){
  if(isGroup&&possibleMembers.length)return possibleMembers;
  if(explicit){return [{name:explicit,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'explicit'}];}
  // Never infer a person merely from an unrelated organization/item/lore heading.
- // A faction entry ([세력] 위나라) is not a person, but its bulleted member list still is.
+ // A faction entry ([세력] 흑기단) is not a person, but its bulleted member list still is.
  if(NON_CHARACTER_LABEL.test(c))return FACTION_LABEL.test(c)&&possibleMembers.length>=2?possibleMembers:[];
  const direct=fieldName(entry);
  if(direct&&BIO_MARKER.test(content))return [{name:direct,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'field'}];
