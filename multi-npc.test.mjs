@@ -4,7 +4,7 @@ import {replay,uniqKey,formatPrompt} from './core.mjs';
 import {personIdForTarget,remapEvent,migrateLegacyLedgers,buildMultiCanon,buildMultiOverrides,multiRecords,addToRoster,removeFromRoster,upgradeTracking,presenceCandidates,ROSTER_LIMIT} from './multi-npc.mjs';
 
 const T=(id,name,secondary,sex='male',aliases=[])=>({id,name,card:`이름: ${name}`,source:'test',aliases,sex,secondary,anatomy:null,overrides:{}});
-const targets={npc_aaaa1111:T('npc_aaaa1111','시엘 로웬','alpha'),npc_bbbb2222:T('npc_bbbb2222','하유리','alpha','female',['유리']),npc_cccc3333:T('npc_cccc3333','하조','beta'),npc_dddd4444:T('npc_dddd4444','도윤','alpha'),npc_eeee5555:T('npc_eeee5555','무강','alpha')};
+const targets={npc_aaaa1111:T('npc_aaaa1111','로한 벨','alpha'),npc_bbbb2222:T('npc_bbbb2222','서나래','alpha','female',['나래']),npc_cccc3333:T('npc_cccc3333','하조','beta'),npc_dddd4444:T('npc_dddd4444','도윤','alpha'),npc_eeee5555:T('npc_eeee5555','무강','alpha')};
 const chat=[{mes:'a'},{mes:'b'},{mes:'c'}];
 const key=i=>uniqKey(chat[i],i);
 
@@ -91,13 +91,13 @@ test('upgrade is idempotent and keeps legacy data',()=>{
 });
 
 test('presence candidates use names and aliases',()=>{
- assert.deepEqual(presenceCandidates('유리가 웃었다.',targets,['npc_aaaa1111','npc_bbbb2222']),['npc:bbbb2222']);
+ assert.deepEqual(presenceCandidates('나래가 웃었다.',targets,['npc_aaaa1111','npc_bbbb2222']),['npc:bbbb2222']);
 });
 
 test('focused prompt keeps off-scene NPCs to one line',()=>{
  const roster=['npc_aaaa1111','npc_bbbb2222'];
  const s=replay('seed',buildMultiCanon({name:'유저'},targets,roster),{},[],{});
  const text=formatPrompt(s,false,{focus:['npc:aaaa1111']});
- assert.match(text,/NPC:BBBB2222 하유리 \(not in current scene\)/);
- assert.match(text,/NPC:AAAA1111 시엘 로웬: sex=/);
+ assert.match(text,/NPC:BBBB2222 서나래 \(not in current scene\)/);
+ assert.match(text,/NPC:AAAA1111 로한 벨: sex=/);
 });
