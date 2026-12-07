@@ -3,17 +3,17 @@ import {hash,inferExplicit} from './core.mjs';
 
 export const MAIN_TARGET='__card__';
 export function npcTargetId(source,name){return `npc_${hash(`${source}\u0000${String(name).trim().toLocaleLowerCase()}`)}`;}
-const CHARACTER_LABEL=/^(?:<\s*(?:인물|캐릭터|人物|NPC|CHARACTER)\s*>|\[\s*(?:인물|캐릭터|NPC|CHARACTER)\s*\]|(?:NPC|CHARACTER)\s*[:：])\s*(.+)$/iu;
-const NON_CHARACTER_LABEL=/^(?:<\s*(?:단체|조직|괴담|아이템|룰|규칙|설정|상태|세계|장소|초자연\s*현상|세력|진영|국가|파벌|가문)\s*>|\[\s*(?:세계|설정|룰|규칙|상태|에셋|선택지|고함|메인|세력|진영|국가|파벌|가문|단체|조직|WORLD|SYSTEM|Main|ITEM|LOCATION|FACTION)\s*\])/iu;
-const FACTION_LABEL=/^(?:<\s*(?:세력|진영|국가|파벌|가문)\s*>|\[\s*(?:세력|진영|국가|파벌|가문|FACTION)\s*\])/iu;
-const PROFILE_MARKER=/(?:^|\n)\s*(?:#{2,5}\s*BASICS|\*?\*?(?:Name|Sex|Age|이름|성별|나이|외모|성격|말투|소속|Appearance|Personality|Speech|Affiliation|Traits)\*?\*?\s*[:：])/imu;
-const BIO_MARKER=/(?:^|\n)\s*(?:(?:Name|Age|Sex|Appearance|Personality|Speech|Affiliation|Traits|이름|나이|성별|외모|성격|말투|소속)\s*[:：]|#{2,5}\s*(?:외형|외모|성격|말투|Appearance|Personality|Background|Profile|소개)|[-*]\s*(?:Age|Name|Sex|Appearance|Personality|성별|나이|외모|성격|말투|소속)\s*[:：]|\b(?:male|female|남성|여성|\d{2}세|\d{2}\s*years? old)\b)/imu;
-const GROUP_NAME=/(?:[A-Z]\s?조|[A-Z]\s?팀|\d+\s?팀|[가-힣]+\s?조|[가-힣]+\s?팀|[가-힣]+\s?반|[가-힣]+\s?부서|[가-힣]+\s?부대|등장인물|인물\s*목록|Characters|NPCs|인물\s*소개)\s*$/iu;
-const NON_PERSON_MEMBER=/^(?:조장|팀장|부장|실장|대리|과장|직원|인원|멤버|팀원|기타|상세|소개|외형|성격|능력|예시|소속|이름|설명|연혁|특징|사항|직책|본명|가명|성별|Age|Agent Name|Real Name|Name|Alias|Appearance|Personality|Notes|Background|Info|Story|World|Team|Organization|Members|Characters)$/iu;
+const CHARACTER_LABEL=/^(?:<\s*(?:인물|캐릭터|人物|角色|NPC|CHARACTER)\s*>|\[\s*(?:인물|캐릭터|人物|角色|NPC|CHARACTER)\s*\]|(?:NPC|CHARACTER)\s*[:：])\s*(.+)$/iu;
+const NON_CHARACTER_LABEL=/^(?:<\s*(?:단체|조직|괴담|아이템|룰|규칙|설정|상태|세계|장소|초자연\s*현상|세력|진영|국가|파벌|가문|组织|势力|阵营|国家|门派|家族|地点|道具|规则|设定|世界观)\s*>|\[\s*(?:세계|설정|룰|규칙|상태|에셋|선택지|고함|메인|세력|진영|국가|파벌|가문|단체|조직|世界观|设定|规则|状态|势力|阵营|国家|门派|家族|组织|WORLD|SYSTEM|Main|ITEM|LOCATION|FACTION)\s*\])/iu;
+const FACTION_LABEL=/^(?:<\s*(?:세력|진영|국가|파벌|가문|势力|阵营|国家|门派|家族)\s*>|\[\s*(?:세력|진영|국가|파벌|가문|势力|阵营|国家|门派|家族|FACTION)\s*\])/iu;
+const PROFILE_MARKER=/(?:^|\n)\s*(?:#{2,5}\s*BASICS|\*?\*?(?:Name|Sex|Age|이름|성별|나이|외모|성격|말투|소속|姓名|性别|年龄|外貌|性格|所属|Appearance|Personality|Speech|Affiliation|Traits)\*?\*?\s*[:：])/imu;
+const BIO_MARKER=/(?:^|\n)\s*(?:(?:Name|Age|Sex|Appearance|Personality|Speech|Affiliation|Traits|이름|나이|성별|외모|성격|말투|소속|姓名|年龄|性别|外貌|外表|性格|口癖|所属)\s*[:：]|#{2,5}\s*(?:외형|외모|성격|말투|外貌|性格|简介|Appearance|Personality|Background|Profile|소개)|[-*]\s*(?:Age|Name|Sex|Appearance|Personality|성별|나이|외모|성격|말투|소속|姓名|性别|年龄|外貌|性格|所属)\s*[:：]|\b(?:male|female|남성|여성|\d{2}세|\d{2}\s*years? old)\b|\d{1,3}\s*岁)/imu;
+const GROUP_NAME=/(?:[A-Z]\s?조|[A-Z]\s?팀|\d+\s?팀|[가-힣]+\s?조|[가-힣]+\s?팀|[가-힣]+\s?반|[가-힣]+\s?부서|[가-힣]+\s?부대|등장인물|인물\s*목록|Characters|NPCs|인물\s*소개|登场人物|出场人物|人物(?:介绍|列表|一览)|角色(?:介绍|列表|一览))\s*$/iu;
+const NON_PERSON_MEMBER=/^(?:조장|팀장|부장|실장|대리|과장|직원|인원|멤버|팀원|기타|상세|소개|외형|성격|능력|예시|소속|이름|설명|연혁|특징|사항|직책|본명|가명|성별|姓名|名字|性别|年龄|外貌|外表|性格|能力|身份|背景|简介|介绍|备注|特征|所属|职位|说明|成员|Age|Agent Name|Real Name|Name|Alias|Appearance|Personality|Notes|Background|Info|Story|World|Team|Organization|Members|Characters)$/iu;
 const HEADER=/^#{1,5}\s+([^#\n]{2,100})\s*$/u;
-const PERSON_FIELD=/^(?:이름|성명|본명|캐릭터\s*이름|Name|Character\s*Name|Full\s*Name|NPC\s*Name)\s*[:：]\s*(.+)$/iu;
-const MEMBER=/^\s{0,1}(?:[-*+]\s+|\d+[.)]\s+)(?:\*\*)?([가-힣]{2,5}(?:\s+[가-힣]{1,5})?|[A-Za-z]{2,16}(?:\s+[A-Za-z]{2,16}){0,2}|[A-Za-z]\d{1,3})(?:\*\*)?(?:\s*\(([^\n)]{1,40})\))?(?:\s*[:：－–—-]\s*(.*))?$/u;
-const NON_PERSON_NAMES=/^(?:World\s*Info|세계관|세계|정보|배경|설정|항목|규칙|발동|태그|Title|Summary|Overview|Description|Profile|INTRO|메모|스토리|도입부|시스템|출력|규칙|종족|계급)$/iu;
+const PERSON_FIELD=/^(?:이름|성명|본명|캐릭터\s*이름|姓名|名字|角色名|Name|Character\s*Name|Full\s*Name|NPC\s*Name)\s*[:：]\s*(.+)$/iu;
+const MEMBER=/^\s{0,1}(?:[-*+]\s+|\d+[.)]\s+)(?:\*\*)?([가-힣]{2,5}(?:\s+[가-힣]{1,5})?|[\u4e00-\u9fff]{2,4}|[A-Za-z]{2,16}(?:\s+[A-Za-z]{2,16}){0,2}|[A-Za-z]\d{1,3})(?:\*\*)?(?:\s*\(([^\n)]{1,40})\))?(?:\s*[:：－–—-]\s*(.*))?$/u;
+const NON_PERSON_NAMES=/^(?:World\s*Info|세계관|세계|정보|배경|설정|항목|규칙|발동|태그|Title|Summary|Overview|Description|Profile|INTRO|메모|스토리|도입부|시스템|출력|규칙|종족|계급|世界观|设定|背景|规则|简介|系统|种族|阶级|信息|备注)$/iu;
 function cleanName(raw){
  const v=String(raw||'').replace(/^(?:#{1,6}\s*|\*+\s*)/,'').replace(/\*+$/,'').replace(/[:：\s]+$/,'').trim();
  return v.length>0&&v.length<=100&&!/[\[\]{}<>]/u.test(v)&&!NON_PERSON_MEMBER.test(v)&&!NON_PERSON_NAMES.test(v)&&!/^(?:user|assistant|character|speaker|person|player)(?:'s)?\s+name$/iu.test(v)?v:'';
@@ -47,7 +47,7 @@ export function normalizeWorldEntries(raw){
  return Array.isArray(entries)?entries:Object.values(entries&&typeof entries==='object'?entries:{});
 }
 /* Rules, commands and templates are not member lists ("1. Canon cast first: …", "- AI-created NPC: …"). */
-const INSTRUCTION_ENTRY=/지침|명령|규칙|시트\s*작성|템플릿|Command|Directive|Guideline|Instruction|Template|^\s*\(Main\)|^\s*\[S\]|^\s*@/iu;
+const INSTRUCTION_ENTRY=/지침|명령|규칙|시트\s*작성|템플릿|指令|规则|模板|指南|Command|Directive|Guideline|Instruction|Template|^\s*\(Main\)|^\s*\[S\]|^\s*@/iu;
 /* "- Key: value" keys that recur as bullets in 3+ entries of one book are profile fields
  * (Realm, Path, Contradiction, Wound …), not people. */
 function bulletKeys(entry){
@@ -79,13 +79,13 @@ function groupedMembers(entry,attributeKeys=new Set()){
  });
 }
 /* Index lines "진천희: 62 / Male / Transcendent / …" (age / sex first) list one person each. */
-const ROSTER_LINE=/^\s*(?:[-*+]\s+)?([가-힣]{2,5}|[A-Za-z][A-Za-z'-]+(?:\s[A-Za-z][A-Za-z'-]+){0,2})\s*(?:[(（]([^()（）]{1,30})[)）])?\s*[:：]\s*(\d{1,3})\+?\s*\/\s*(Male|Female|남성|여성|남|여)(?![A-Za-z가-힣])/iu;
+const ROSTER_LINE=/^\s*(?:[-*+]\s+)?([가-힣]{2,5}|[\u4e00-\u9fff]{2,4}|[A-Za-z][A-Za-z'-]+(?:\s[A-Za-z][A-Za-z'-]+){0,2})\s*(?:[(（]([^()（）]{1,30})[)）])?\s*[:：]\s*(\d{1,3})\+?\s*\/\s*(Male|Female|남성|여성|남|여|男性|女性|男|女)(?![A-Za-z가-힣\u4e00-\u9fff])/iu;
 function rosterLines(entry){
  const out=[];
  for(const line of entryText(entry).split(/\r?\n/)){
   const m=line.match(ROSTER_LINE);if(!m)continue;
   const name=cleanName(m[1]);if(!name)continue;
-  const sex=/^(?:male|남)/i.test(m[4])?'Male':'Female';
+  const sex=/^(?:male|남|男)/i.test(m[4])?'Male':'Female';
   out.push({name,card:`## ${name}\nSex: ${sex}\nAge: ${m[3]}\n${line.trim()}`.slice(0,12000),aliases:m[2]?[m[2].trim()]:[],kind:'group'});
  }
  return out.length>=2?out:[];
@@ -103,7 +103,7 @@ function titleName(entry){
 /* Heading-style entries: the first line is a single-# heading with the person's name, followed by
  * prose (no "Name:" fields). Accepted only when the entry title names the same person and the
  * prose has personal signals, so lore headings (# 은성, # 분열시대) stay excluded. */
-const PERSON_PROSE=/(?:^|[\s,.(])(?:자|字|호|號)\s*(?:는|은|[:：])|출신|성격|외모|말투|나이|\d{1,3}\s*세(?![가-힣])|남성|여성|\b(?:male|female)\b/imu;
+const PERSON_PROSE=/(?:^|[\s,.(])(?:자|字|호|號)\s*(?:는|은|[:：])|출신|성격|외모|말투|나이|\d{1,3}\s*세(?![가-힣])|남성|여성|性格|外貌|年龄|出身|\d{1,3}\s*岁|男性|女性|\b(?:male|female)\b/imu;
 function leadHeadingPerson(entry){
  const content=entryText(entry),first=content.split(/\r?\n/).find(line=>line.trim());
  const m=first?.trim().match(/^#\s+([^#\n]{1,60})$/u);if(!m)return null;
@@ -119,13 +119,13 @@ function leadHeadingPerson(entry){
  * become aliases. Bulleted "- Key: value" lines are attributes, never people. */
 const TITLE_HEADING=/^#\s*([^#\n]{1,40})$/u;
 const PERSON_SIGNAL_EN=/(?:^|\n)\s*(?:[-*]\s*)?(?:Sex|Gender|Age|Courtesy\s*name)\s*[:：]/iu;
-const NOT_PERSON_TITLE=/[\/|]|\b(?:Guidelines?|Notes?|Rules?|Guide|Settings?|Lore|World|System|Index|Overview|Directives?)\b|지침|규칙|설정|세계관|목록|명부/iu;
+const NOT_PERSON_TITLE=/[\/|]|\b(?:Guidelines?|Notes?|Rules?|Guide|Settings?|Lore|World|System|Index|Overview|Directives?)\b|지침|규칙|설정|세계관|목록|명부|指南|规则|设定|世界观|列表|名单/iu;
 function splitAlias(raw){
  const v=String(raw||'').trim(),m=v.match(/^(.+?)\s*[(（]([^()（）]{1,30})[)）]\s*$/u);
  return (m?[m[1],m[2]]:[v]).map(x=>x.trim()).filter(Boolean);
 }
 /* Martial-world style: entry title "등장인물 - 묵연", body "## 묵연 (墨淵) / Mukyeon" + "- Age: …". */
-const LABELLED_TITLE=/^(?:등장인물|인물|NPC|캐릭터|Character)\s*[-–—:：]\s*([^\n]{1,40})$/iu;
+const LABELLED_TITLE=/^(?:등장인물|인물|登场人物|人物|角色|NPC|캐릭터|Character)\s*[-–—:：]\s*([^\n]{1,40})$/iu;
 function titledProfilePerson(entry){
  const comment=String(entry?.comment||entry?.name||'').trim();
  const labelled=comment.match(LABELLED_TITLE);
@@ -147,7 +147,7 @@ function candidateData(entry,attributeKeys){
  // Checked before the group rule: a titled single-person profile is never a member list.
  const titled=explicit?null:titledProfilePerson(entry);
  if(titled)return [{name:titled.name,card:content.slice(0,12000),aliases:[...new Set([...titled.aliases,...entryAliases(entry)])],kind:'heading'}];
- const isGroup=GROUP_NAME.test(explicit||c)||/^#{1,4}\s*(?:등장인물|인물\s*소개|Characters|NPCs)/im.test(content);
+ const isGroup=GROUP_NAME.test(explicit||c)||/^#{1,4}\s*(?:등장인물|인물\s*소개|登场人物|人物介绍|角色介绍|Characters|NPCs)/im.test(content);
  const roster=explicit?[]:rosterLines(entry);
  if(roster.length)return roster;
  const possibleMembers=groupedMembers(entry,attributeKeys);
@@ -163,7 +163,7 @@ function candidateData(entry,attributeKeys){
  if(title&&BIO_MARKER.test(content)&&PROFILE_MARKER.test(content)&&!GROUP_NAME.test(title))return [{name:title,card:content.slice(0,12000),aliases:entryAliases(entry),kind:'heading'}];
  const lead=possibleMembers.length<2?leadHeadingPerson(entry):null;
  if(lead)return [{name:lead.name,card:content.slice(0,12000),aliases:[...new Set([...lead.aliases,...entryAliases(entry)])],kind:'heading'}];
- if(possibleMembers.length>=2&&(/등장인물|인물|characters|NPC|팀원|구성원|members|\bteam\b/iu.test(`${c}\n${content.slice(0,400)}`)||GROUP_NAME.test(title)))return possibleMembers;
+ if(possibleMembers.length>=2&&(/등장인물|인물|登场人物|人物|角色|成员|characters|NPC|팀원|구성원|members|\bteam\b/iu.test(`${c}\n${content.slice(0,400)}`)||GROUP_NAME.test(title)))return possibleMembers;
  return [];
 }
 function entryAliases(entry){return (entry?.key||entry?.keys||[]).filter?.(v=>typeof v==='string'&&!v.startsWith('/')).slice(0,12)||[];}
@@ -250,7 +250,7 @@ export function discoverNpcProfilesDetailed(worldSources=[]){
    // Review only candidates with human/profile signals; do not send every unrelated lore entry.
    const comment=String(entry?.comment||entry?.name||'');
    const groupOrAmbiguous=direct.some(p=>p.kind==='group')||GROUP_NAME.test(commentName(entry)||comment);
-   const possiblePerson=/(?:NPC|등장인물|인물|캐릭터|Character|Profile|이름\s*[:：]|Name\s*[:：]|(?:성격|외모|말투)\s*[:：])/iu.test(`${comment}\n${content}`);
+   const possiblePerson=/(?:NPC|등장인물|인물|캐릭터|人物|角色|Character|Profile|이름\s*[:：]|姓名\s*[:：]|Name\s*[:：]|(?:성격|외모|말투|性格|外貌)\s*[:：])/iu.test(`${comment}\n${content}`);
    if((!direct.length&&possiblePerson)||groupOrAmbiguous){
     const reviewKey=`${comment.normalize('NFKC')}\0${content.normalize('NFKC')}`;
     if(!seenReviewEntries.has(reviewKey)){

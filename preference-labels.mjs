@@ -1,3 +1,4 @@
+import {hasOutputScript,hasUserLabelScript} from './output-language.mjs';
 /** UI localization only. All saved and modeled IDs remain unchanged. */
 export const PREFERENCE_LABELS = Object.freeze({
   "power_exchange": "권력 교환(D/s)",
@@ -185,14 +186,14 @@ export function normalizePreferenceKorean(value){
 export function preferenceNeedsReview(preference){
  const id=String(preference?.id??'').trim().toLowerCase();
  const label=String(preference?.label??'').trim();
- return Boolean((id&&!PREFERENCE_LABELS[id]) || (label&&(/[a-z]{2,}[_-][a-z]{2,}/i.test(label)||NATURAL_KOREAN_FIXES[label]||!/[가-힣]/u.test(label))));
+ return Boolean((id&&!PREFERENCE_LABELS[id]) || (label&&(/[a-z]{2,}[_-][a-z]{2,}/i.test(label)||NATURAL_KOREAN_FIXES[label]||!hasOutputScript(label))));
 }
 export function preferenceLabel(id){
  const raw=String(id??'').trim().slice(0,80);
  if(!raw)return '표시명 확인 필요';
  const key=raw.toLowerCase();
  if(Object.hasOwn(PREFERENCE_LABELS,key))return PREFERENCE_LABELS[key];
- if(/[가-힣]/u.test(raw))return normalizePreferenceKorean(raw);
+ if(hasUserLabelScript(raw))return normalizePreferenceKorean(raw);
  // Unknown machine tags are never exposed as raw English in the UI.
  // Fully recognized compound tags get a simple Korean approximation;
  // ambiguous tags require an explicit AI review rather than invented meaning.
@@ -205,11 +206,11 @@ export function preferenceDisplayLabel(preference,translations={}){
  const id=String(preference?.id??'').trim();
  const label=String(preference?.label??'').trim();
  // Explicitly user-edited entries take precedence over AI-derived translations.
- if((preference?.source==='user_added_setup'||preference?.source==='custom')&&/[가-힣]/u.test(label))
+ if((preference?.source==='user_added_setup'||preference?.source==='custom')&&hasUserLabelScript(label))
   return normalizePreferenceKorean(label);
  const replacement=String(id&&Object.hasOwn(translations||{},id)?translations[id]:'').trim();
- if(/[가-힣]/u.test(replacement))return normalizePreferenceKorean(replacement);
- if(/[가-힣]/u.test(label))return normalizePreferenceKorean(label);
+ if(hasOutputScript(replacement))return normalizePreferenceKorean(replacement);
+ if(hasOutputScript(label))return normalizePreferenceKorean(label);
  return preferenceLabel(id);
 }
 export const preferenceLevelLabel = value => PREFERENCE_LEVELS[value] ?? String(value??'');

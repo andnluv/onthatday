@@ -1,3 +1,4 @@
+import {outputLanguage,hasOutputScript,derivePrompt,ZH_OUTPUT_GUIDE} from './output-language.mjs';
 /* Profile setup: proposal normalization only. Never changes live canonical data. */
 export const PROFILE_FIELDS = Object.freeze({
   sex:'성별', secondary:'제2성별', anatomy:'성기 형태·신체 유형', anatomyDetail:'특수 신체 구조',
@@ -59,6 +60,34 @@ VOICE & SPEECH STYLE ANALYSIS (adult relationship / NSFW-capable profile):
 - Keep vocalStyle and speechStyle DISTINCT. Write each as a short, natural Korean proposal, not a full paragraph. The reference vocabulary is optional; it must not force sounds, kinks, or generic phrases onto every character.
 Other unsupported fields may be omitted or null; secondary is required when unset, while anatomy and the four dependent fertility/cycle defaults are supplied from the corresponding fictional ABO rules (unless explicitly established in source or manually locked). For populated fields use {"value":...,"basis":"explicit|suggested","reason":"..."}. Sex=male|female|nonbinary|unknown; secondary=alpha|beta|omega|unknown; anatomy=combined|vaginal_only|male_only|female_only|female_alpha_combined|custom. Other six descriptive fields must be concise strings. gestate/impregnate/menstruationEnabled/cycleEnabled are booleans.
 Explicit facts in sources must be distinguished from characterization-based guesses. Never infer sex, secondary gender, anatomy, or sexual position from a stereotype. Never create a preference as CONFIRMED unless explicitly stated. Offer 3-5 editable latent preference CANDIDATES for BOTH char and user. Prefer evidence-grounded suggestions; if insufficient evidence, return general neutral OPTIONAL candidates instead of claiming to know a preference. Do not claim user interests as confirmed from personality alone. Use source:"optional" for generic candidates and source:"suggested" for character-grounded interests. No more than five latent tags per role. Preference IDs are neutral snake_case strings for stable storage (English machine IDs only), not graphic text. For EACH preference candidate, also provide a separate short Korean "label" appropriate for an ADULT NSFW/relationship profile. Labels are editable presentation only; never replace or translate the ID itself. Do not translate the user-provided source examples yourself as a fixed mapping: use the reference vocabulary only for natural-language guidance and generate a context-sensitive label. Topics can include exhibitionism, embarrassment, humiliation, power_exchange, sensory_play and other card-grounded interests. For USER, only treat the persona's own words as confirmed; do not infer consent, decisions, or acts from assistant narration. This is a PROPOSAL, never an instruction to change actual state.${PROFILE_KOREAN_VOCABULARY_NOTE}`;
+/* zh output: the language rule, Korean examples and the Korean vocabulary note are swapped; analysis rules stay identical. */
+const PROFILE_ZH_VOCABULARY_NOTE = `
+Use accurate, natural Simplified Chinese suited to each card/persona and its context, following the terminology list below. Do not force a listed term into results without evidence or a valid general candidate. Do not automatically label a relationship trait as BDSM or sexual play. Differentiate exhibitionism, embarrassment, humiliation, and other independent interests. For newly generated tags, write an appropriate Simplified Chinese label based on meaning; do not rely on a fixed dictionary.
+`;
+export const PROFILE_SYSTEM_ZH = derivePrompt(PROFILE_SYSTEM,[
+ ['Write all human-readable analysis prose in fluent, natural KOREAN.','Write all human-readable analysis prose in fluent, natural SIMPLIFIED CHINESE (简体中文).'],
+ ['Do not copy full English source descriptions into the result as analysis.','Do not copy full Korean or English source descriptions into the result as analysis.'],
+ ['"reason":"카드에 남성이라고 명시됨"','"reason":"角色卡中明确写明为男性"'],
+ ['"reason":"상처를 숨기면서도 타인의 변화에 민감한 성향을 ABO 세계관에 맞춰 해석한 가상 제안"','"reason":"隐藏伤痛却对他人变化敏感的性格，按ABO世界观解读的假设提议"'],
+ ['"reason":"예시 수치: 실제 카드·페르소나의 체력 설정으로 추정해야 함"','"reason":"示例数值：应根据实际角色卡·人设的体力设定推测"'],
+ ['"reason":"예시 수치: 실제 ABO 유형과 페로몬 설정으로 추정해야 함"','"reason":"示例数值：应根据实际ABO类型与信息素设定推测"'],
+ ['"label":"언어적 도발","level":"liked","reason":"한국어로 작성한 카드 근거"','"label":"言语挑逗","level":"liked","reason":"用简体中文写的角色卡依据"'],
+ ['"label":"문맥에 맞춘 한국어 명칭","reason":"한국어로 작성한 성격 기반 근거"','"label":"贴合语境的简体中文名称","reason":"用简体中文写的性格依据"'],
+ ['"reason":"예시 수치: 실제 유저 페르소나의 체력 설정으로 추정해야 함"','"reason":"示例数值：应根据实际用户人设的体力设定推测"'],
+ ['"reason":"예시 수치: 실제 유저 페르소나의 ABO·페로몬 설정으로 추정해야 함"','"reason":"示例数值：应根据实际用户人设的ABO·信息素设定推测"'],
+ ['a NEW, concise, plausible, Korean-language fragrance proposal','a NEW, concise, plausible, Simplified-Chinese fragrance proposal'],
+ ['{"value":"한국어 향 조합","basis":"suggested","reason":"캐릭터의 어떤 분위기·묘사에서 향을 착안했는지"}','{"value":"简体中文香调组合","basis":"suggested","reason":"从角色的哪种氛围·描写得到香调灵感"}'],
+ ['a concrete KOREAN reason','a concrete SIMPLIFIED CHINESE reason'],
+ ['substantive Korean analysis reasoning','substantive Simplified Chinese analysis reasoning'],
+ ['concise Korean reasoning','concise Simplified Chinese reasoning'],
+ ['vocalStyle (발성 성향)','vocalStyle (发声倾向)'],
+ ['speechStyle (언어 성향)','speechStyle (语言倾向)'],
+ ['Write each as a short, natural Korean proposal, not a full paragraph. The reference vocabulary is optional;','Write each as a short, natural Simplified Chinese proposal, not a full paragraph. The terminology list is optional guidance;'],
+ ['also provide a separate short Korean "label"','also provide a separate short Simplified Chinese "label"'],
+ ['use the reference vocabulary only for natural-language guidance','use the terminology list only for natural-language guidance'],
+ [PROFILE_KOREAN_VOCABULARY_NOTE,PROFILE_ZH_VOCABULARY_NOTE]
+],'profile')+ZH_OUTPUT_GUIDE;
+export function profileSystem(lang=outputLanguage()){return lang==='zh'?PROFILE_SYSTEM_ZH:PROFILE_SYSTEM;}
 export function anatomyDefault(sex,secondary){
  if(sex==='male'&&secondary==='omega')return 'combined';
  if(sex==='female'&&secondary==='alpha')return 'female_alpha_combined';
@@ -82,7 +111,7 @@ export const OPTION_CANDIDATES=Object.freeze([
  ['restraint','구속 플레이'],['aftercare','사후 돌봄']
 ]);
 const idClean=value=>clean(value).slice(0,80).replace(/[^\p{L}\p{N}_ -]/gu,'');
-const koreanCandidateLabel=value=>{const v=clean(value).slice(0,80);return /[가-힣]/u.test(v)?v:'';};
+const koreanCandidateLabel=value=>{const v=clean(value).slice(0,80);return hasOutputScript(v)?v:'';};
 function supplementCandidates(latent,confirmed,min=3){
  const seen=new Set([...latent,...confirmed].map(x=>x.id.toLowerCase()));
  for(const [id] of OPTION_CANDIDATES){

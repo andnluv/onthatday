@@ -4,7 +4,7 @@
 
 Manage fictional ABO settings for your character (CHAR) and user persona (USER), including cycles, condition, pheromone output, bonding, preferences, pregnancy, and narrative time. The extension works per chat without editing existing character cards.
 
-[한국어 안내](README.md)
+[한국어 안내](README.md) · [中文说明](README_ZH.md)
 
 ## Installation
 
@@ -58,8 +58,16 @@ Check for duplicate active entries if you have already imported the same World I
 - Narrative time is not inferred from message counts alone; ambiguous time passage may need manual confirmation.
 - Medication, reproductive, and pregnancy calculations are **fictional ABO roleplay mechanics**, not real medical guidance.
 
+## License
+
+- Non-commercial personal use only; commercial use is prohibited.
+- Modifications for personal use are allowed; if you publish one, credit the original author (andnluv) and link the source.
+- Redistributing the original or a modified version requires the author's prior permission.
+- See [LICENSE](LICENSE) for details.
+
 ## Changelog
 
+- **v1.3.0:** Simplified Chinese support. The **표시 언어 · 显示语言** setting switches both the interface and the output language of AI analysis, display-name cleanup and post-processing, and Chinese chats are now recognised for time skips, heat/rut, bonding and menstruation. Existing users stay on Korean with no change.
 - **v1.2.0:** Redesigned interface: tabs across the top, rose/mint palette in light and dark themes, person tiles with condition and pheromone values on the Status tab, time/sync/reanalysis tools grouped in a '기록 관리' (record tools) drawer, and a single filled primary button per area.
 - **v1.1.0:** Simultaneous tracking of up to 4 NPCs in multi-character bots, per-person summary rows and a USER-centred relationship table on the Status tab, per-tab person filter, broader NPC discovery (`# Name` / `등장인물 - Name` profile entries, `Name: age / sex` roster lines, `[NPC] Name — tagline` lines) with fewer false hits from guideline, template and attribute entries, and a fixed window height on wide screens.
 

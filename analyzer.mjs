@@ -1,4 +1,5 @@
 import {nonReproductiveDeposition} from './exposure-route.mjs';
+import {outputLanguage,hasOutputScript,derivePrompt,ZH_OUTPUT_GUIDE} from './output-language.mjs';
 /* The classifier is intentionally read-only. All random decisions occur in core.mjs. */
 const ALLOWED=['time_advance','heat_start','rut_start','ovulation','menstruation_start','menstruation_end','bond','bond_loss','medication','exposure','pregnancy_reveal','delivery','pregnancy_end','preference','scene','vital_observation'];
 const DRUGS=['oral_suppressant','long_suppressant','emergency_suppressant','scent_blocker','symptom_inducer','cycle_inducer','unlicensed_mixture','emergency_contraceptive','oral_contraceptive'];
@@ -15,12 +16,20 @@ export function classifyBondEvidence(evidence){
  const hypothetical=/(?:물(?:려고|을\s*뻔|수\s*있|고\s*싶|어야)|깨물(?:려고|고\s*싶)|각인(?:하려|하고\s*싶|할\s*생각|할\s*뻔|할\s*수|하지\s*않)|(?:would|could|might|wanted|tried|about\s+to)\s+(?:bite|bond|mark)|(?:if|만약).{0,25}(?:물|각인|bite|bond))/i;
  const negated=/(?:물지\s*않|물지\s*못|물지는\s*않|물린\s*것은\s*아니|각인(?:되지\s*않|이\s*되지\s*않|은\s*성립하지\s*않|하지\s*않|은\s*아니)|(?:did\s+not|didn't|never|wasn't)\s+(?:bite|bitten|bond|mark))/i;
  const memory=/(?:꿈속|꿈에서|상상(?:속|했|하며)|회상(?:했|하며|속)|과거를\s*떠올|예전에\s*각인|오래전\s*각인|(?:in\s+a\s+dream|imagined|flashback|remembered\s+(?:when|that)))/i;
- const completed=explicit.test(t)||(nape.test(t)&&biting.test(t));
- if(negated.test(t))return {status:'not_established',reason:'negated'};
- if(hypothetical.test(t))return {status:'not_established',reason:'intent_or_hypothetical'};
- if(memory.test(t))return {status:'uncertain',reason:'recollection_or_dream'};
- if(completed)return {status:'confirmed',reason:explicit.test(t)?'explicit_completion':'completed_nape_bite'};
- if(/(?:각인|본딩|물|깨물|송곳니|이빨\s*자국|bite|bond|mark|fangs)/i.test(t))return {status:'uncertain',reason:'insufficient_completion_context'};
+ // Chinese (stage 4). 标记 is the established term for a permanent bond; 临时标记 (temporary mark) is not one.
+ const zhExplicit=/(?:永久|终身|完全)标记(?:了|已经?)?(?:成立|完成|成功)?|(?:完成|成立|留下)了?(?:永久|终身)?标记|标记(?:已经?)?(?:成立|完成|成功)了?|(?:成为|结为)了?(?:彼此的)?(?:番|伴侣|命定之番)/u;
+ const zhNape=/(?:后颈|後頸|颈后|脖颈|颈侧|后脖|腺体)/u;
+ const zhBiting=/(?:咬(?:住|破|进|入|下|了|穿)|一口咬|(?:犬齿|獠牙|牙齿|尖牙).{0,30}?(?:刺入|刺进|嵌入|没入|扎进|陷入))/u;
+ const zhHypothetical=/(?:(?:想|想要|要|准备|打算|试图|差点|差一点|险些)\s*(?:咬|标记)|(?:如果|假如|要是).{0,25}(?:咬|标记))/u;
+ const zhNegated=/(?:没(?:有)?(?:能)?咬|并没有咬|不(?:肯|愿)?咬|没(?:有)?(?:被)?标记|标记(?:没有|未能?|失败)|没(?:有)?成功标记)/u;
+ const zhMemory=/(?:梦里|梦中|梦见|想象|幻想|回忆|回想起?|(?:以前|曾经|从前)(?:被)?标记)/u;
+ const completed=explicit.test(t)||(nape.test(t)&&biting.test(t))||zhExplicit.test(t)||(zhNape.test(t)&&zhBiting.test(t));
+ if(negated.test(t)||zhNegated.test(t))return {status:'not_established',reason:'negated'};
+ if(hypothetical.test(t)||zhHypothetical.test(t))return {status:'not_established',reason:'intent_or_hypothetical'};
+ if(/临时标记|暂时标记/u.test(t)&&!/(?:永久|终身)标记/u.test(t))return {status:'not_established',reason:'temporary_mark'};
+ if(memory.test(t)||zhMemory.test(t))return {status:'uncertain',reason:'recollection_or_dream'};
+ if(completed)return {status:'confirmed',reason:(explicit.test(t)||zhExplicit.test(t))?'explicit_completion':'completed_nape_bite'};
+ if(/(?:각인|본딩|물|깨물|송곳니|이빨\s*자국|bite|bond|mark|fangs)/i.test(t)||/(?:标记|咬|犬齿|獠牙|齿痕|牙印)/u.test(t))return {status:'uncertain',reason:'insufficient_completion_context'};
  return {status:'not_established',reason:'no_bond_evidence'};
 }
 export const ANALYZER_SYSTEM=`You extract confirmed events for a fictional ABO roleplay tracker. You are a conservative factual parser, not a narrator.
@@ -79,8 +88,8 @@ export function parseModelResult(raw,userText='',assistantText='',diagnostics=nu
   if(['menstruation_start','menstruation_end'].includes(e.kind)){
    const begin=e.kind==='menstruation_start';
    const positive=begin
-    ?/(?:생리|월경)(?:가|이|는|도)?\s*(?:막\s*)?(?:시작|터졌|터지|나오기\s*시작)|(?:period|menstruation)\s+(?:just\s+)?(?:started|began)|(?:started|began)\s+(?:her|his|their|the)?\s*(?:period|menstruation)/i
-    :/(?:생리|월경)(?:가|이|는|도)?\s*(?:막\s*)?(?:끝났|끝나|종료|멈췄|멎었)|(?:period|menstruation)\s+(?:has\s+)?(?:ended|stopped|finished)|(?:ended|finished|stopped)\s+(?:her|his|their|the)?\s*(?:period|menstruation)/i;
+    ?/(?:생리|월경)(?:가|이|는|도)?\s*(?:막\s*)?(?:시작|터졌|터지|나오기\s*시작)|(?:月经|例假|生理期|经期|大姨妈)\s*(?:突然|提前|刚刚?|终于)?\s*(?:来了|开始了?|到了)|来(?:了)?(?:月经|例假|大姨妈)|(?:period|menstruation)\s+(?:just\s+)?(?:started|began)|(?:started|began)\s+(?:her|his|their|the)?\s*(?:period|menstruation)/i
+    :/(?:생리|월경)(?:가|이|는|도)?\s*(?:막\s*)?(?:끝났|끝나|종료|멈췄|멎었)|(?:月经|例假|生理期|经期|大姨妈)\s*(?:终于|已经)?\s*(?:结束了?|走了|干净了|停了)|(?:period|menstruation)\s+(?:has\s+)?(?:ended|stopped|finished)|(?:ended|finished|stopped)\s+(?:her|his|their|the)?\s*(?:period|menstruation)/i;
    if(!positive.test(e.evidence))continue;
   }
   if(e.kind==='medication'&&(!DRUGS.includes(e.drug)||!['normal','misuse','unlicensed'].includes(e.use_mode)))continue;
@@ -95,7 +104,7 @@ export function parseModelResult(raw,userText='',assistantText='',diagnostics=nu
   if(e.kind==='vital_observation'&&!(['exhausted','tired','strained','neutral','rested','energized'].includes(e.condition)||['surge','strong','neutral','faint','suppressed'].includes(e.emission)))continue;
   if(e.kind==='preference'){
    if(!PREF_LEVELS.includes(e.level)||typeof e.preference!=='string'||!/^[-_a-z0-9]{2,80}$/i.test(e.preference))continue;
-   if(typeof e.label==='string'&&/[가-힣]/u.test(e.label)&&e.label.length<=90) e.label=e.label.trim();
+   if(typeof e.label==='string'&&hasOutputScript(e.label)&&e.label.length<=90) e.label=e.label.trim();
    else delete e.label;
   }
   if(e.kind==='bond'&&(!relationOk(e.actor,e.target)||e.actor===e.target||e.biteLocation!=='pheromone_nape'||e.biteConfirmed!==true))continue;
@@ -141,13 +150,27 @@ function derive(base,pairs){
  }
  return out;
 }
-export const ANALYZER_SYSTEM_MULTI=derive(ANALYZER_SYSTEM,[
+const MULTI_PAIRS=[
  ['Output only one valid JSON object: {"events": [ ... ]}.','Output only one valid JSON object: {"present": [ ... ], "events": [ ... ]}.'],
  ['"char"|"user"','"user"|"npc:ID"',true],
  ['For bonds ONLY, registered NPC IDs provided in current state may be used; never invent an NPC ID or confuse aliases. All other event kinds remain limited to CHAR/USER. Maximum 12 events.',
   `MULTI-NPC MODE. The people are USER ("user") and the NPCs listed under TRACKED PEOPLE, each with an ID such as "npc:ab12cd34". "npc:ID" above means one of those listed IDs. The card's {{char}} is a NARRATOR, not a person: never output "char". Never invent an ID. Map names, aliases, titles and pronouns to an ID only when the reference is unambiguous; if it is unclear who acted or was affected, emit no event. Ignore events of characters who are not listed. Relationship events (exposure, bond, bond_loss) must have "user" on one side; never record an NPC-to-NPC relationship event. Keep each person's scene, vital_observation and preference events separate; one scene event per person at most. "present" lists the IDs of listed NPCs who are physically present in, or directly taking part in, the CURRENT scene of these messages. Being mentioned, remembered, phoned, or talked about is not presence. NAME MATCHES in the prompt are only hints: confirm or reject each, and add a listed NPC only when clearly present under another reference. Use [] when no listed NPC is present. Maximum 12 events in total.`]
-]);
-export function analyzerSystem({multi=false}={}){return multi?ANALYZER_SYSTEM_MULTI:ANALYZER_SYSTEM;}
+];
+export const ANALYZER_SYSTEM_MULTI=derive(ANALYZER_SYSTEM,MULTI_PAIRS);
+/* zh output: only the sentences that fix the output language change; event rules stay identical. */
+export const ANALYZER_SYSTEM_ZH=derivePrompt(ANALYZER_SYSTEM,[
+ ['"label":"short natural Korean description of the ACTUAL preference; never output raw ID"','"label":"short natural Simplified Chinese description of the ACTUAL preference; never output raw ID"'],
+ ['Translate even novel preference IDs into natural, clear Korean in label; avoid untranslated snake_case, jargon such as 엣징, and stiff literal translations.','Translate even novel preference IDs into natural, clear Simplified Chinese in label, following the terminology list below; avoid untranslated snake_case and stiff literal translations.'],
+ ['Use restricted for a boundary/caution (경계)','Use restricted for a boundary/caution (警戒)'],
+ ['and equivalent English descriptions.','natural Chinese descriptions (咬住了后颈腺体, 犬齿刺入后颈, 完成了永久标记; 临时标记 alone is NOT a bond), and equivalent English descriptions.'],
+ ['Write posture, contact, vocal, and play descriptions in short natural KOREAN, even when source narration is in English;','Write posture, contact, vocal, and play descriptions in short natural SIMPLIFIED CHINESE, even when source narration is in Korean or English;']
+],'analyzer')+ZH_OUTPUT_GUIDE;
+export const ANALYZER_SYSTEM_MULTI_ZH=derive(ANALYZER_SYSTEM_ZH,MULTI_PAIRS);
+
+export function analyzerSystem({multi=false,lang=outputLanguage()}={}){
+ if(lang==='zh')return multi?ANALYZER_SYSTEM_MULTI_ZH:ANALYZER_SYSTEM_ZH;
+ return multi?ANALYZER_SYSTEM_MULTI:ANALYZER_SYSTEM;
+}
 /* people: [{id:'npc:..',name,aliases,sex,secondary,card}] (max 4, see multi-npc.mjs).
  * narratorCard: the narrator/world card, background only. candidates: name-match person IDs. */
 export function buildMultiAnalyzerUserPrompt({people=[],candidates=[],narratorCard='',userName,userPersona,userText,assistantText,existingState}){

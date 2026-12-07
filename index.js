@@ -1,9 +1,9 @@
 import {recoverHistoryTime,applyHistorySync,syncedHistoryEventCount} from './time-sync.mjs';
 import {collectHistorySources,historySnapshot,buildHistoryCandidates,appendHistorySelections,countHistoryStateEvents,matchingRecordedEvents,eventIdentity,buildMultiHistoryCandidates,appendMultiHistorySelections,applyHistoryPresence} from './history-state.mjs';
 import {DEFAULT_CONFIG, VERSION,hash,uniqKey,sortedRecords,replay,inferExplicit,formatPrompt,cycleDisplay,cycleForecast,cycleMode,bondEffects,bondSeparationStress,effectivePheromoneResponse,pressureScore,clamp,pregnancyBlocked} from './core.mjs';
-import {ANALYZER_SYSTEM,parseModelOutput,buildAnalyzerUserPrompt,bondStateSummary,analyzerSystem,parseModelResult,buildMultiAnalyzerUserPrompt} from './analyzer.mjs';
+import {parseModelOutput,buildAnalyzerUserPrompt,bondStateSummary,analyzerSystem,parseModelResult,buildMultiAnalyzerUserPrompt} from './analyzer.mjs';
 import {ROSTER_LIMIT,personIdForTarget,targetIdForPerson,upgradeTracking,addToRoster,removeFromRoster,buildMultiCanon,buildMultiOverrides,multiRecords,presenceCandidates,analyzerPeople,multiExistingState,unverifiedSceneEvents,scenePresence,isMultiV2,trackingKey,rosterPersonIds,isTrackedPerson,multiAnalysisRecord,appendManualRecord} from './multi-npc.mjs';
-import {PROFILE_SYSTEM,PROFILE_FIELDS,SetupJsonFormatError,normalizeSetupProposal,completeInitialIdentityProposal,alignInitialPhysiologyProposal,missingInitialSecondaryRoles,mergeSelectedPreferences,anatomyChoices,anatomyDefault} from './profile.mjs';
+import {profileSystem,PROFILE_FIELDS,SetupJsonFormatError,normalizeSetupProposal,completeInitialIdentityProposal,alignInitialPhysiologyProposal,missingInitialSecondaryRoles,mergeSelectedPreferences,anatomyChoices,anatomyDefault} from './profile.mjs';
 import {user_avatar} from '/scripts/personas.js';
 import {ConnectionManagerRequestService} from '/scripts/extensions/shared.js';
 import {requestUsingProfile,extractedText,readableProfileError,profileErrorHint,redactErrorSecrets} from './connection.mjs';
@@ -18,12 +18,15 @@ import {extension_settings} from '/scripts/extensions.js';
 import {ensureSharedAnalysisSettings,setSharedAnalysisSetting} from './global-analysis-settings.mjs';
 import {mountExtensionLaunchers} from './menu-launcher.mjs';
 import {BUNDLED_WORLDINFO_DRUG_CATALOG} from './worldinfo-drug-catalog.mjs';
-import {PREFERENCE_LOCALIZATION_SYSTEM,localizationItems,localizationPrompt,parseLocalizationOutput} from './preference-localization.mjs';
-import {POSTPROCESS_SCOPES,DEFAULT_POSTPROCESS,normalizedPostprocessSettings,displayCacheText,collectDisplayCandidates,choosePostprocessCandidates,postprocessKey,ruleDisplayText,batchPostprocess,postprocessPrompt,parsePostprocessReply,DISPLAY_POSTPROCESS_SYSTEM} from './display-postprocess.mjs';
+import {preferenceLocalizationSystem,localizationItems,localizationPrompt,parseLocalizationOutput} from './preference-localization.mjs';
+import {POSTPROCESS_SCOPES,DEFAULT_POSTPROCESS,normalizedPostprocessSettings,displayCacheText,collectDisplayCandidates,choosePostprocessCandidates,postprocessKey,ruleDisplayText,batchPostprocess,postprocessPrompt,parsePostprocessReply,displayPostprocessSystem} from './display-postprocess.mjs';
 import {FILTER_ALL,normalizeFilter,filterPeople,orderPeople,presenceOf,sceneOrder,windowsFor,relationshipRows} from './multi-npc-view.mjs';
 import {sceneHasDetails,hasUsableScene,hasSceneHistory} from './scene-visibility.mjs';
 import {openingMenstruationEvidence} from './menstruation-evidence.mjs';
 import {RESETTABLE_FIELDS,resetProfileChoices} from './profile-reset.mjs';
+import {resolveInitialLanguage,setLanguage,language as uiLanguage,translateHtml,translateText,LANGUAGE_SETTINGS_KEY} from './i18n.mjs';
+import './i18n-zh.mjs';
+import {outputLanguage,hasUserLabelScript} from './output-language.mjs';
 const STORAGE='abo_pixel_tracker_independent_v1';
 const PROMPT='ABO_PIXEL_TRACKER_CONTINUITY_V1';
 const S=()=>SillyTavern.getContext();
@@ -161,8 +164,14 @@ function localizedText(scope,role,field,source,fallback){
  if(opt.mode==='rules')return ruled;
  return displayCacheText(m?.displayPostprocessCache,scope,role,field,source,ruled);
 }
+/* Display-name translations per output language. ko keeps the original field so existing data is untouched. */
+function prefTranslations(m,lang=outputLanguage()){return (lang==='ko'?m?.preferenceTranslations:m?.preferenceTranslationsByLang?.[lang])||{};}
+function setPrefTranslations(m,value,lang=outputLanguage()){
+ if(lang==='ko'){m.preferenceTranslations=value;return;}
+ m.preferenceTranslationsByLang={...(m.preferenceTranslationsByLang||{}),[lang]:value};
+}
 function localizedPreference(pref,m,role){
- const base=preferenceDisplayLabel(pref,m.preferenceTranslations||{});
+ const base=preferenceDisplayLabel(pref,prefTranslations(m));
  if(['custom','user_added_setup'].includes(pref?.source))return base;
  return localizedText('preference',role,`preference:${pref.id}`,pref.label||pref.id,base);
 }
@@ -187,12 +196,13 @@ async function runDisplayPostprocess({automatic=false}={}){
   if(!automatic)setStatus('현재 모드에서는 AI 후처리가 비활성화되어 있습니다. 설정에서 자동 또는 AI 윤문을 선택하세요.');
   return;
  }
- const list=choosePostprocessCandidates(state,m.displayPostprocessCache||{},m.preferenceTranslations||{},settings)
+ const lang=outputLanguage();
+ const list=choosePostprocessCandidates(state,m.displayPostprocessCache||{},prefTranslations(m,lang),settings,{lang})
   .filter(x=>!(x.scope==='events'&&eventHiddenByPrivacy(x.source,m.config)))
   .filter(x=>!automatic||!autoPostprocessFailures.has(`${S().chatId}:${x.scope}:${x.role}:${x.field}:${x.source}`));
  // The explicit button uses consecutive batches; auto-mode only considers the latest state.
  if(!list.length){if(!automatic)setStatus('한국어로 정리할 새 항목이 없습니다.');return;}
- if(!automatic&&!window.confirm(`현재 표시에서 한국어 후처리가 필요한 ${list.length}개 항목을 AI로 정리할까요? 추가 API 호출과 비용이 발생할 수 있습니다. 원본 기록은 변경되지 않습니다.`))return;
+ if(!automatic&&!uiConfirm(`현재 표시에서 한국어 후처리가 필요한 ${list.length}개 항목을 AI로 정리할까요? 추가 API 호출과 비용이 발생할 수 있습니다. 원본 기록은 변경되지 않습니다.`))return;
  const origin={chatId:S().chatId,persona:m.userPersonaIdentity,target:trackKey(m)};
  const connection=settings.connection==='same'?null:settings.connection==='current'?'':settings.connection;
  const batches=batchPostprocess(list);
@@ -204,9 +214,9 @@ async function runDisplayPostprocess({automatic=false}={}){
    if(postprocessCancel)break;
    if(!postprocessMatches(m,origin))throw new Error('채팅·페르소나·NPC가 변경되어 후처리 중단');
    try{
-    const raw=await analysisRequest(DISPLAY_POSTPROCESS_SYSTEM,postprocessPrompt(chunk),Math.min(3200,Math.max(800,chunk.length*175)),connection);
+    const raw=await analysisRequest(displayPostprocessSystem(lang),postprocessPrompt(chunk,lang),Math.min(3200,Math.max(800,chunk.length*175)),connection);
     if(!postprocessMatches(m,origin))throw new Error('채팅·페르소나·NPC 변경');
-    const translated=parsePostprocessReply(raw,chunk);
+    const translated=parsePostprocessReply(raw,chunk,lang);
     if(Object.keys(translated).length){
      const previous=m.displayPostprocessCache||{};
      m.displayPostprocessCache=Object.fromEntries(Object.entries({...previous,...translated}).slice(-1500));
@@ -400,7 +410,9 @@ function syncCanon(){
  }
  return result.changed;
 }
-function setStatus(s){status=redactErrorSecrets(s);const node=el('abop-statusline');if(node)node.textContent=status;}
+function setStatus(s){status=redactErrorSecrets(s);const node=el('abop-statusline');if(node)node.textContent=translateText(status);}
+function uiConfirm(message){return window.confirm(translateText(message));}
+function uiPrompt(message,value){return window.prompt(translateText(message),value);}
 function branchState(){
  const m=meta(false);if(!m)return null;
  const chat=S().chat||[];
@@ -448,7 +460,7 @@ function sourceAtIndex(n){
 }
 // Returns {cancel:true} or {index:number|null}; blank = the latest response (previous behavior).
 function askMessageIndex(){
- const raw=window.prompt('이 사건이 일어난 메시지 번호(SillyTavern의 #번호)를 입력하세요.\n사용자 메시지 번호면 그 바로 다음 응답에 기록됩니다.\n비워 두면 가장 최근 응답에 기록합니다.','');
+ const raw=uiPrompt('이 사건이 일어난 메시지 번호(SillyTavern의 #번호)를 입력하세요.\n사용자 메시지 번호면 그 바로 다음 응답에 기록됩니다.\n비워 두면 가장 최근 응답에 기록합니다.','');
  if(raw===null)return {cancel:true};
  const text=String(raw).trim().replace(/^#/,'');
  if(!text)return {index:null};
@@ -482,7 +494,7 @@ async function analyzeLatest({force=false}={}){
   const last=branchState();
   const ec=effectiveCanon(m);
   const prompt=buildAnalyzerUserPrompt({charName:ec.char.name,charAliases:ec.char.aliases||[],multiNpc:originTarget!==MAIN_TARGET,userName:ec.user.name,charCard:ec.char.card,userPersona:ec.user.card,userText:src.userText,assistantText:src.assistantText,existingState:last?{...bondStateSummary(last.bonds,m.config.asymmetricBond,id=>last.people[id]?.name||id),clockHours:last.clockHours,people:Object.fromEntries(Object.entries(last.people).map(([k,p])=>[k,{name:p.name,sex:p.sex,secondary:p.secondary,phase:p.cycle.phase,pregnancy:p.pregnancy.status}]))}:null});
-  const reply=await analysisRequest(ANALYZER_SYSTEM,prompt,analysisTokens(2200));
+  const reply=await analysisRequest(analyzerSystem(),prompt,analysisTokens(2200));
   syncCanon();
   if(S().chatId!==originChat||m.userPersonaIdentity!==originPersona||selectedNpcId(m)!==originTarget||!sourceForCurrent()||sourceForCurrent().key!==originKey){setStatus('채팅/페르소나/응답 변경으로 분석 결과 폐기');return;}
   const parseDiag=[];
@@ -571,7 +583,7 @@ async function previewHistoryState(){
  const c=S(),target=selectedNpcId(m),personaId=m.userPersonaIdentity;
  const chat=c.chat||[],sources=collectHistorySources(chat);
  if(!sources.length)return setStatus('재분석할 기존 대화 메시지가 없습니다');
- if(!window.confirm(`기존 메시지 ${sources.length}개를 순서대로 AI에 전송해 재분석합니다. 분석 요청마다 API 비용이 발생할 수 있습니다. 기존 기록은 이 단계에서 변경하지 않습니다. 시작할까요?`))return;
+ if(!uiConfirm(`기존 메시지 ${sources.length}개를 순서대로 AI에 전송해 재분석합니다. 분석 요청마다 API 비용이 발생할 수 있습니다. 기존 기록은 이 단계에서 변경하지 않습니다. 시작할까요?`))return;
  const chatId=c.chatId,fingerprint=historySnapshot(chat),canonFingerprint=JSON.stringify(effectiveCanon(m)),bondMode=m.config.asymmetricBond===true;
  const existingShared=structuredClone(m.ledger||{}),existingNpc=structuredClone(target===MAIN_TARGET?{}:currentCharLedger(m));
  let results={};
@@ -596,7 +608,7 @@ async function previewHistoryState(){
     const prompt=buildAnalyzerUserPrompt({charName:ec.char.name,charAliases:ec.char.aliases||[],multiNpc:multi,
       userName:ec.user.name,charCard:ec.char.card,userPersona:ec.user.card,
       userText:src.userText,assistantText:src.assistantText,existingState});
-    const raw=await analysisRequest(ANALYZER_SYSTEM,prompt,analysisTokens(2600));
+    const raw=await analysisRequest(analyzerSystem(),prompt,analysisTokens(2600));
     // An invalid JSON reply is a failed scan, not a confirmed zero-event message.
     const envelope=String(raw||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
     const decoded=JSON.parse(envelope.slice(envelope.indexOf('{'),envelope.lastIndexOf('}')+1));
@@ -627,7 +639,7 @@ async function previewHistoryStateMulti(m){
  const c=S(),t=npcTracking(m),personaId=m.userPersonaIdentity,track=trackKey(m);
  const chat=c.chat||[],sources=collectHistorySources(chat);
  if(!sources.length)return setStatus('재분석할 기존 대화 메시지가 없습니다');
- if(!window.confirm(`기존 메시지 ${sources.length}개를 순서대로 AI에 전송해 명단의 ${rosterPersonIds(t).length}명과 USER를 함께 재분석합니다. 분석 요청마다 API 비용이 발생할 수 있습니다. 기존 기록은 이 단계에서 변경하지 않습니다. 시작할까요?`))return;
+ if(!uiConfirm(`기존 메시지 ${sources.length}개를 순서대로 AI에 전송해 명단의 ${rosterPersonIds(t).length}명과 USER를 함께 재분석합니다. 분석 요청마다 API 비용이 발생할 수 있습니다. 기존 기록은 이 단계에서 변경하지 않습니다. 시작할까요?`))return;
  const chatId=c.chatId,fingerprint=historySnapshot(chat),canonFingerprint=JSON.stringify(engineCanon(m)),bondMode=m.config.asymmetricBond===true;
  const existing=structuredClone(t.multiLedger||{});
  const changed=()=>S().chatId!==chatId||historySnapshot(S().chat||[])!==fingerprint||meta(false)!==m||m.userPersonaIdentity!==personaId||trackKey(m)!==track||JSON.stringify(engineCanon(m))!==canonFingerprint;
@@ -687,14 +699,15 @@ async function initialProfileAnalyze(){
   const setupMax=normalizeSetupOutputTokens(sharedAnalysisSettings().setupMaxTokens);
   let draft;
   try{
-   const result=await analysisRequest(PROFILE_SYSTEM,setupInput,setupMax);
+   const lang=outputLanguage(),system=profileSystem(lang);
+   const result=await analysisRequest(system,setupInput,setupMax);
    draft=normalizeSetupProposal(result,chatId);
    completeInitialIdentityProposal(draft,{canon:effectiveCanon(m),overrides:effectiveOverrides(m),seed:`${m.seed}:${targetId}:${originalPersona}`});
   }catch(firstError){
    // Only malformed model output gets a format retry; API failures must retain their actual cause.
    if(!(firstError instanceof SetupJsonFormatError))throw firstError;
    setStatus('초기 분석 응답 형식 오류 · 간결한 JSON으로 1회 재시도 중…');render();
-   const brief='FORMAT RETRY: Preserve the same role fields, confirmed/latent evidence rules and candidate counts. Output a COMPLETE valid JSON object only; no markdown or trailing prose. Write values, reasons and candidate labels in natural Korean, keep machine IDs and enums in English. Keep each reason under 65 Korean characters. Omit unsupported fields rather than adding filler.\n'+PROFILE_SYSTEM;
+   const brief='FORMAT RETRY: Preserve the same role fields, confirmed/latent evidence rules and candidate counts. Output a COMPLETE valid JSON object only; no markdown or trailing prose. Write values, reasons and candidate labels in natural '+(lang==='zh'?'Simplified Chinese':'Korean')+', keep machine IDs and enums in English. Keep each reason under 65 '+(lang==='zh'?'Chinese':'Korean')+' characters. Omit unsupported fields rather than adding filler.\n'+system;
    try{
     const retry=await analysisRequest(brief,setupInput,setupMax);
     draft=normalizeSetupProposal(retry,chatId);
@@ -759,9 +772,9 @@ function renderSetup(){
   out+=`</div><h3 class="abop-setup-subtitle">친밀 성향·취향 후보 <span>잠재 후보 3~5개 · 확정 후보 별도</span></h3>`;
   for(const [kind,list] of [['confirmed',d.confirmed],['latent',d.latent]]){
    for(const [i,pref] of list.entries()){
-    out+=`<div class="abop-proposal-row"><label class="abop-check abop-proposal-check"><input type="checkbox" data-pref-check="${role}" data-kind="${kind}" data-i="${i}" ${pref.checked?'checked':''}/><span class="abop-sr-only">${html(preferenceDisplayLabel(pref,m.preferenceTranslations||{}))} 적용</span></label>
+    out+=`<div class="abop-proposal-row"><label class="abop-check abop-proposal-check"><input type="checkbox" data-pref-check="${role}" data-kind="${kind}" data-i="${i}" ${pref.checked?'checked':''}/><span class="abop-sr-only">${html(preferenceDisplayLabel(pref,prefTranslations(m)))} 적용</span></label>
      <div class="abop-proposal-content"><div class="abop-rowhead"><b>${kind==='confirmed'?'카드 확정':pref.source==='optional'?'선택 후보':'잠재 취향'}</b><span class="abop-basis ${kind==='confirmed'?'explicit':'suggested'}">${kind==='confirmed'?'확정 제안':pref.source==='optional'?'선택 후보':pref.source==='custom'?'직접 추가':'잠재 제안'}</span></div>
-     <input data-pref-id="${role}" data-kind="${kind}" data-i="${i}" type="text" value="${html(preferenceDisplayLabel(pref,m.preferenceTranslations||{}))}" title="원본 ID: ${html(pref.id)}" aria-label="취향 이름" />
+     <input data-pref-id="${role}" data-kind="${kind}" data-i="${i}" type="text" value="${html(preferenceDisplayLabel(pref,prefTranslations(m)))}" title="원본 ID: ${html(pref.id)}" aria-label="취향 이름" />
      ${kind==='confirmed'?`<select data-pref-level="${role}" data-i="${i}">${choiceHTML(LEVELS.filter(x=>x[0]!=='latent'),pref.level)}</select>`:''}
      <small>${html(pref.reason||'캐릭터의 성격·설정 기반 제안')}</small></div></div>`;
    }
@@ -1059,6 +1072,7 @@ function renderSettingsTab(m){
   ${[['preference','취향'],['scene','현재 장면'],['history','완료된 장면'],['events','최근 사건 유형'],['status','상태 설명']].map(([key,label])=>`<label class="abop-check"><input type="checkbox" data-postprocess-scope="${key}" ${postprocessSettings().scopes.includes(key)?'checked':''}/> ${label}</label>`).join('')}
   <div class="abop-actions"><button data-action="postprocessExisting" ${postprocessBusy?'disabled':''}>현재 채팅 기존 표시 한국어 정리</button><button data-action="resetPostprocessCache" ${postprocessBusy?'disabled':''}>번역 캐시 초기화</button>${postprocessBusy?'<button data-action="cancelPostprocess">후처리 중단</button>':''}</div>
   <p class="abop-muted">기존 기록은 버튼으로 일괄 정리합니다. 번역 결과는 현재 채팅에 캐시하고 화면에만 적용합니다. 내부 ID·사건·상태 수치는 변경하지 않습니다. 실패 시 원래 표시가 유지됩니다.</p>
+  <hr/><label class="abop-fieldlabel">표시 언어 · 显示语言<select data-ui-language>${[['ko','한국어'],['zh','简体中文']].map(([v,l])=>`<option value="${v}" ${uiLanguage()===v?'selected':''}>${l}</option>`).join('')}</select></label>
   <hr/><label class="abop-check"><input type="checkbox" data-config="enabled" ${m.config.enabled?'checked':''}/> 확장 활성화</label><label class="abop-check"><input type="checkbox" data-config="autoAnalyze" ${m.config.autoAnalyze?'checked':''}/> 응답마다 별도 분석 호출 (추가 API 비용 발생 가능)</label><label class="abop-check"><input type="checkbox" data-config="injectState" ${m.config.injectState?'checked':''}/> 다음 RP에 내부 상태 주입</label><label class="abop-check"><input type="checkbox" data-config="hideTruth" ${m.config.hideTruth?'checked':''}/> 화면에서 임신 결과 숨기기 (모델 주입에는 유지)</label>
   <label class="abop-check"><input type="checkbox" data-config="pregnancyEnabled" ${m.config.pregnancyEnabled!==false?'checked':''}/> 임신 시뮬레이션 ON/OFF (채팅별)</label>
   <label class="abop-check"><input type="checkbox" data-config="noPregnancyEver" ${m.config.noPregnancyEver===true?'checked':''}/> 절대 임신 금지 (세계관 법칙: ABO·성별·히트/러트와 무관하게 임신이 불가능하며, 이 규칙이 항상 RP에 주입됩니다)</label>
@@ -1118,9 +1132,9 @@ function render(){
  const m=meta(false);
  const theme=m?.config?.uiTheme||'auto';
  root.dataset.theme=theme==='light'||theme==='dark'?theme:(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches?'dark':'light');
- root.innerHTML=`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ON THAT DAY</small></strong><span class="abop-version">v1.2.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
+ root.innerHTML=translateHtml(`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ON THAT DAY</small></strong><span class="abop-version">v1.2.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
  <div class="abop-shell"><nav class="abop-nav">${[['status','상태','▦'],['setup','초기 설정','◈'],['cycles','주기','◷'],['fertility','임신','✦'],['preferences','취향','♥'],['scenes','장면','▣'],['settings','설정','⚙']].map(([id,label,icon])=>`<button data-tab="${id}" class="${tab===id?'selected':''}"><span>${icon}</span><small>${label}</small></button>`).join('')}</nav>
- <main class="abop-main"><div class="abop-subhead"><span>◈ ${({'status':'상태','setup':'초기 설정','cycles':'주기','fertility':'임신','preferences':'취향','scenes':'장면','settings':'설정'}[tab]||tab.toUpperCase())} / ${html(S()?.chatId?'현재 채팅':'채팅 없음')}</span><span class="abop-dot">● ${working?'분석 중':'준비됨'}</span></div>${selectedSection()}</main></div><footer class="abop-statusbar" id="abop-statusline" role="status" aria-live="polite">${html(status)}</footer></div>`;
+ <main class="abop-main"><div class="abop-subhead"><span>◈ ${({'status':'상태','setup':'초기 설정','cycles':'주기','fertility':'임신','preferences':'취향','scenes':'장면','settings':'설정'}[tab]||tab.toUpperCase())} / ${html(S()?.chatId?'현재 채팅':'채팅 없음')}</span><span class="abop-dot">● ${working?'분석 중':'준비됨'}</span></div>${selectedSection()}</main></div><footer class="abop-statusbar" id="abop-statusline" role="status" aria-live="polite">${html(status)}</footer></div>`);
  const scrollArea=root.querySelector('.abop-main');if(scrollArea)scrollArea.scrollTop=previousScroll;
 }
 function openTrackerPanel(){
@@ -1133,7 +1147,7 @@ function buildUI(){
  // Remove a surviving old floating launcher if extensions hot-reload in place.
  el('abop-open')?.remove();
  if(!el('abop-panel')){
-  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','그날의 사정');panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);panel.addEventListener('toggle',handlePanelToggle,true);document.body.appendChild(panel);
+  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',translateText('그날의 사정'));panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);panel.addEventListener('toggle',handlePanelToggle,true);document.body.appendChild(panel);
  }
  if(!window.__abopViewportListenerInstalled){
   window.__abopViewportListenerInstalled=true;
@@ -1147,7 +1161,7 @@ function buildUI(){
  }
  syncTrackerViewport();
  const ready=()=>{
-  const result=mountExtensionLaunchers(document,openTrackerPanel);
+  const result=mountExtensionLaunchers(document,openTrackerPanel,translateText);
   return result.menu&&result.settings;
  };
  if(ready())return;
@@ -1168,10 +1182,12 @@ function handlePanelToggle(e){
  if(e.target.open){openKeys.add(key);closedKeys.delete(key);}else{openKeys.delete(key);closedKeys.add(key);}
 }
 async function handlePanelChange(e){
- const t=e.target,m=meta();if(!m)return;
+ const t=e.target;
+ if(t.hasAttribute('data-ui-language')){extension_settings[LANGUAGE_SETTINGS_KEY]=setLanguage(t.value);saveSettingsDebounced();mountExtensionLaunchers(document,openTrackerPanel,translateText);el('abop-panel')?.setAttribute('aria-label',translateText('그날의 사정'));refresh();return;}
+ const m=meta();if(!m)return;
  if(t.hasAttribute('data-history-state')){
   const node=el('abop-history-projection');
-  if(node)node.innerHTML=projectedHistoryStateHtml(m,new Set([...el('abop-panel').querySelectorAll('[data-history-state]:checked')].map(x=>x.dataset.historyState)));
+  if(node)node.innerHTML=translateHtml(projectedHistoryStateHtml(m,new Set([...el('abop-panel').querySelectorAll('[data-history-state]:checked')].map(x=>x.dataset.historyState))));
   return;
  }
  if(t.hasAttribute('data-npc-search')){npcSearch=t.value;render();return;}
@@ -1202,9 +1218,9 @@ async function handlePanelChange(e){
  }else if(t.dataset.prefId){
   const pref=m.initialProposal?.roles?.[t.dataset.prefId]?.[t.dataset.kind]?.[Number(t.dataset.i)];
   if(pref){
-   const original=pref.id, shown=preferenceDisplayLabel(pref,m.preferenceTranslations||{}), edited=String(t.value||'').trim();
+   const original=pref.id, shown=preferenceDisplayLabel(pref,prefTranslations(m)), edited=String(t.value||'').trim();
    pref.id=edited===shown?original:preferenceIdFromEdit(edited,original,pref.label);
-   if(edited!==shown){pref.label=/[가-힣]/u.test(edited)?edited:'';if(m.preferenceTranslations)delete m.preferenceTranslations[original];}
+   if(edited!==shown){pref.label=hasUserLabelScript(edited)?edited:'';const saved=prefTranslations(m);if(Object.hasOwn(saved,original)){const next={...saved};delete next[original];setPrefTranslations(m,next);}}
   }
  }else if(t.dataset.prefLevel){const pref=m.initialProposal?.roles?.[t.dataset.prefLevel]?.confirmed?.[Number(t.dataset.i)];if(pref&&LEVELS.some(x=>x[0]===t.value))pref.level=t.value;
  }else if(t.dataset.prefAttitude){const d=m.initialProposal?.roles?.[t.dataset.prefAttitude];if(d)d.attitude=t.value;
@@ -1284,7 +1300,7 @@ async function handlePanelClick(e){
  if(act==='upgradeMulti'){
   if(working)return setStatus('진행 중인 분석이 끝난 뒤 전환하세요');
   const m=meta(),t=npcTracking(m);if(isMultiV2(t))return;
-  if(!window.confirm(`여러 NPC 동시 추적(최대 ${ROSTER_LIMIT}명)으로 전환할까요?\n\n· 지금까지 NPC별로 따로 쌓인 분석 기록을 하나로 합칩니다. 원래 기록은 백업으로 남습니다.\n· 기록이 있는 NPC와 현재 대상이 명단에 들어갑니다(최대 ${ROSTER_LIMIT}명).\n· 전환 후에는 한 번의 분석 호출로 장면에 등장한 인물을 함께 분석합니다.`))return;
+  if(!uiConfirm(`여러 NPC 동시 추적(최대 ${ROSTER_LIMIT}명)으로 전환할까요?\n\n· 지금까지 NPC별로 따로 쌓인 분석 기록을 하나로 합칩니다. 원래 기록은 백업으로 남습니다.\n· 기록이 있는 NPC와 현재 대상이 명단에 들어갑니다(최대 ${ROSTER_LIMIT}명).\n· 전환 후에는 한 번의 분석 호출로 장면에 등장한 인물을 함께 분석합니다.`))return;
   const before=structuredClone(t);
   const {tracking,report}=upgradeTracking(t,m.ledger||{});
   m.npcTracking=tracking;
@@ -1297,7 +1313,7 @@ async function handlePanelClick(e){
   if(!isMultiV2(tr)||!tr.targets[id])return;
   if(working)return setStatus('진행 중인 분석이 끝난 뒤 변경하세요');
   if(act==='rosterRemove'){
-   if(!window.confirm(`${tr.targets[id].name}을(를) 동시 추적 명단에서 뺄까요? 분석 기록은 지우지 않으며, 다시 추가하면 그대로 반영됩니다.`))return;
+   if(!uiConfirm(`${tr.targets[id].name}을(를) 동시 추적 명단에서 뺄까요? 분석 기록은 지우지 않으며, 다시 추가하면 그대로 반영됩니다.`))return;
    tr.roster=removeFromRoster(tr.roster,id);
    if(tr.activeId===id)clearProposalOnTargetChange(m,tr.roster[0]||'');
   }else{clearProposalOnTargetChange(m,id);tab='setup';}
@@ -1323,38 +1339,38 @@ async function handlePanelClick(e){
  }
  if(act==='registerBondNpc'){
   if(multiV2(meta()))return setStatus('동시 추적에서는 NPC를 명단에 추가해 주세요. 명단 밖 인물의 사건은 계산하지 않습니다.');
-  const raw=window.prompt('고유 NPC ID (영문/숫자/밑줄/하이픈, 2~48자)','');
+  const raw=uiPrompt('고유 NPC ID (영문/숫자/밑줄/하이픈, 2~48자)','');
   if(raw===null)return;
   if(!/^[a-z0-9_-]{2,48}$/i.test(raw))return setStatus('유효한 NPC ID가 아닙니다');
   const personId=`npc:${raw.toLowerCase()}`;
   if(branchState()?.people[personId])return setStatus('동일 NPC ID가 이미 등록되어 있습니다');
-  const name=window.prompt('NPC 이름','');if(!name?.trim())return;
-  const secondary=window.prompt('ABO: alpha / omega / beta','omega');
+  const name=uiPrompt('NPC 이름','');if(!name?.trim())return;
+  const secondary=uiPrompt('ABO: alpha / omega / beta','omega');
   if(!['alpha','omega','beta'].includes(secondary))return;
   await addManualEvents([{kind:'npc_register',person:personId,name:name.trim(),secondary}]);
   setStatus('NPC 등록 완료');return;
  }
  if(act==='manualBond'){
-  const kind=window.prompt('사건: bond (각인) / bond_loss (상실)','bond');
+  const kind=uiPrompt('사건: bond (각인) / bond_loss (상실)','bond');
   if(!['bond','bond_loss'].includes(kind))return;
   const v2=multiV2(meta()),s=branchState();
   const idHint=v2?Object.entries(s.people).map(([id,p])=>`${id} = ${p.name}`).join('\n'):'char / user / 등록된 npc:ID';
   const firstNpc=Object.keys(s.people).find(id=>id!=='user')||'char';
-  const actor=window.prompt(`알파 ID\n${idHint}`,v2?firstNpc:'char');
-  const target=window.prompt(`오메가 ID\n${idHint}`,'user');
+  const actor=uiPrompt(`알파 ID\n${idHint}`,v2?firstNpc:'char');
+  const target=uiPrompt(`오메가 ID\n${idHint}`,'user');
   if(!s.people[actor]||!s.people[target]||actor===target)return setStatus('등록된 인물 ID를 입력하세요');
   if(v2&&actor!=='user'&&target!=='user')return setStatus('동시 추적에서는 USER와 NPC 사이의 각인만 기록합니다');
   if(kind==='bond'){
    if(s.people[actor].secondary!=='alpha'||s.people[target].secondary!=='omega')return setStatus('각인은 알파 → 오메가만 가능합니다');
-   if(!window.confirm('알파가 오메가의 목덜미 페로몬선을 실제로 물어 각인이 성립했습니까?'))return;
+   if(!uiConfirm('알파가 오메가의 목덜미 페로몬선을 실제로 물어 각인이 성립했습니까?'))return;
    const where=askMessageIndex();if(where.cancel)return;
    const done=await addManualEvents([{kind:'bond',actor,target,person:actor,partner:target,biteLocation:'pheromone_nape',biteConfirmed:true}],where.index);
    if(!done)return;
    setStatus(`각인 사건 저장 완료 · #${done.index} 응답에 기록됨`);return;
   }else{
-   const cause=window.prompt('상실 원인: surgery / drug_adverse / death','surgery');
+   const cause=uiPrompt('상실 원인: surgery / drug_adverse / death','surgery');
    if(!['surgery','drug_adverse','death'].includes(cause))return;
-   if(!window.confirm('각인 상실 사건이 서사에서 실제로 발생했습니까?'))return;
+   if(!uiConfirm('각인 상실 사건이 서사에서 실제로 발생했습니까?'))return;
    const where=askMessageIndex();if(where.cancel)return;
    const done=await addManualEvents([{kind:'bond_loss',person:actor,partner:target,cause}],where.index);
    if(!done)return;
@@ -1368,7 +1384,7 @@ async function handlePanelClick(e){
   const field=act==='clearFixedField'?el(`abop-clear-field-${role}`)?.value:null;
   if(act==='clearFixedField'&&!field)return setStatus('해제할 고정 항목을 선택해 주세요.');
   const message=field?`${role.toUpperCase()}의 ${field} 고정을 해제할까요?`:`${role==='both'?'CHAR + USER':role.toUpperCase()}의 초기 프로필 설정을 초기화할까요? RP 기록과 분석 사건은 삭제되지 않습니다.`;
-  if(!window.confirm(message))return;
+  if(!uiConfirm(message))return;
   const before=structuredClone({overrides:m.overrides,canon:m.canon,profileInitialized:m.profileInitialized,initialProposal:m.initialProposal,personaProfiles:m.personaProfiles,npcTracking:m.npcTracking});
   let n=0;
   try{n=resetProfileChoices(m,{role,field,target:selectedNpc(m)});}catch(err){return setStatus(err.message);}
@@ -1384,13 +1400,13 @@ async function handlePanelClick(e){
   const isEnd=act==='recordMenstruationEnd';
   if(isEnd&&cycleForecast(s.people[role],s.clockHours,s.seed).menstruationStatus!=='active')return setStatus('현재 월경 중인 기록이 없습니다.');
   const who=multiV2(meta())?s.people[role].name:role.toUpperCase();
-  if(!window.confirm(`${who}의 월경 ${isEnd?'종료':'시작'}를 기록할까요? (다음 창에서 기록할 메시지를 고를 수 있습니다)`))return;
+  if(!uiConfirm(`${who}의 월경 ${isEnd?'종료':'시작'}를 기록할까요? (다음 창에서 기록할 메시지를 고를 수 있습니다)`))return;
   await recordManualAt([{kind:isEnd?'menstruation_end':'menstruation_start',person:role}],`${who} 월경 ${isEnd?'종료':'시작'} 사건 기록 완료`);return;
  }
  if(act==='resetPostprocessCache'){
   if(postprocessBusy||working)return setStatus('진행 중인 후처리가 끝난 뒤 초기화하세요.');
   const m=meta();if(!m)return;
-  if(!window.confirm('이 채팅의 한국어 후처리 번역 캐시를 초기화할까요? 원본 사건·취향·장면은 유지되며, 다시 번역하면 API 비용이 발생할 수 있습니다.'))return;
+  if(!uiConfirm('이 채팅의 한국어 후처리 번역 캐시를 초기화할까요? 원본 사건·취향·장면은 유지되며, 다시 번역하면 API 비용이 발생할 수 있습니다.'))return;
   const backup=m.displayPostprocessCache||{};
   m.displayPostprocessCache={};
   if(!await persist()){m.displayPostprocessCache=backup;return setStatus('번역 캐시 초기화 저장 실패');}
@@ -1403,7 +1419,8 @@ async function handlePanelClick(e){
   const m=meta();if(!m||!state||working)return;
   const sourceChat=S().chatId,sourcePersona=m.userPersonaIdentity,sourceNpc=trackKey(m);
   const prefs=Object.values(state.people).flatMap(p=>[...(p.preferences?.confirmed||[]),...(p.preferences?.latent||[])]);
-  const items=localizationItems(prefs,m.preferenceTranslations||{});
+  const lang=outputLanguage();
+  const items=localizationItems(prefs,prefTranslations(m,lang));
   if(!items.length)return setStatus('정리할 취향 항목이 없습니다');
   working=true;setStatus(`한국어 표시명 정리 중 · ${items.length}개 항목`);render();
   try{
@@ -1411,12 +1428,12 @@ async function handlePanelClick(e){
    for(let i=0;i<items.length;i+=30){
     const chunk=items.slice(i,i+30);
     setStatus(`한국어 표시명 정리 중 · ${Math.min(i+chunk.length,items.length)}/${items.length}개`);
-    const raw=await analysisRequest(PREFERENCE_LOCALIZATION_SYSTEM,localizationPrompt(chunk),Math.max(900,chunk.length*55));
-    Object.assign(translated,parseLocalizationOutput(raw,chunk));
+    const raw=await analysisRequest(preferenceLocalizationSystem(lang),localizationPrompt(chunk,lang),Math.max(900,chunk.length*55));
+    Object.assign(translated,parseLocalizationOutput(raw,chunk,lang));
    }
    if(S().chatId!==sourceChat||meta(false)!==m||m.userPersonaIdentity!==sourcePersona||trackKey(m)!==sourceNpc){setStatus('채팅·페르소나가 변경되어 번역 결과를 적용하지 않았습니다');return;}
    if(!Object.keys(translated).length)throw new Error('검증을 통과한 한국어 표시명이 없습니다');
-   m.preferenceTranslations={...(m.preferenceTranslations||{}),...translated};
+   setPrefTranslations(m,{...prefTranslations(m,lang),...translated},lang);
    await persist();setStatus(`한국어 표시명 ${Object.keys(translated).length}개 정리 완료 · 원본 취향/등급 유지`);
   }catch(err){setStatus(`표시명 정리 실패: ${err.message||'모델 연결을 확인하세요'}`);}
   finally{working=false;refresh();}
@@ -1478,7 +1495,7 @@ async function handlePanelClick(e){
    const tr=npcTracking(m),ledger=tr.multiLedger??={};
    const toApply=p.reviewed.pending.filter(x=>selectedIds.has(`${x.key}#${x.ordinal}`)&&!matchingHistoryExists(ledger,{},false,x));
    if(!toApply.length&&!p.presence)return setStatus('신규로 적용할 사건이 없습니다');
-   if(!window.confirm(`선택한 신규 사건 ${toApply.length}건${p.presence?`과 장면 등장 정보(${p.presence}개 메시지)`:''}를 현재 채팅 기록에 추가할까요? 기존 사건·수동 기록은 유지합니다.${p.reviewed.errors.length?` 분석 실패 ${p.reviewed.errors.length}개 메시지는 제외됩니다.`:''}`))return;
+   if(!uiConfirm(`선택한 신규 사건 ${toApply.length}건${p.presence?`과 장면 등장 정보(${p.presence}개 메시지)`:''}를 현재 채팅 기록에 추가할까요? 기존 사건·수동 기록은 유지합니다.${p.reviewed.errors.length?` 분석 실패 ${p.reviewed.errors.length}개 메시지는 제외됩니다.`:''}`))return;
    const backup=structuredClone(ledger),prior=m.historyStateReviewInfo;
    try{
     const added=appendMultiHistorySelections({ledger,personaId:m.userPersonaIdentity,config:m.config,candidates:toApply,selectedIds:new Set(toApply.map(x=>`${x.key}#${x.ordinal}`))});
@@ -1494,7 +1511,7 @@ async function handlePanelClick(e){
   // Guard even if the preview has become stale due to non-chat metadata edits.
   const toApply=p.reviewed.pending.filter(x=>selectedIds.has(`${x.key}#${x.ordinal}`)&&!matchingHistoryExists(sharedLedger,npcLedger,target!==MAIN_TARGET,x));
   if(!toApply.length)return setStatus('신규로 적용할 사건이 없습니다');
-  if(!window.confirm(`선택한 신규 사건 ${toApply.length}건을 현재 채팅 기록에 추가할까요? 기존 사건·수동 기록은 유지합니다.${p.reviewed.errors.length?` 분석 실패 ${p.reviewed.errors.length}개 메시지는 제외됩니다.`:''}`))return;
+  if(!uiConfirm(`선택한 신규 사건 ${toApply.length}건을 현재 채팅 기록에 추가할까요? 기존 사건·수동 기록은 유지합니다.${p.reviewed.errors.length?` 분석 실패 ${p.reviewed.errors.length}개 메시지는 제외됩니다.`:''}`))return;
   const backupShared=structuredClone(m.ledger||{}),backupNpc=target===MAIN_TARGET?null:structuredClone(npcLedger),prior=m.historyStateReviewInfo;
   try{
    const added=appendHistorySelections({ledger:m.ledger,npcLedger,multiNpc:target!==MAIN_TARGET,
@@ -1528,8 +1545,8 @@ async function handlePanelClick(e){
   });
   if(!uniqueMatches.length)return setStatus('선택한 단서는 이미 다른 사건 기록에 반영되어 있습니다. 중복 적용하지 않았습니다.');
   const existing=Object.values(m.ledger||{}).flatMap(r=>r?.events||[]).filter(e=>e.kind==='time_advance'&&!String(e.id).startsWith('history-time-sync:'));
-  if(existing.length&&!window.confirm(`이미 시간 진행 사건 ${existing.length}건이 기록되어 있습니다. 중복 시간 산정 가능성이 있습니다. 계속할까요?`))return;
-  if(!window.confirm(`검토한 ${uniqueMatches.length}개 기록을 적용하고 이전 동기화 기록은 대체할까요?${uniqueMatches.length!==matches.length?` 중복 ${matches.length-uniqueMatches.length}건은 제외됩니다.`:''}`))return;
+  if(existing.length&&!uiConfirm(`이미 시간 진행 사건 ${existing.length}건이 기록되어 있습니다. 중복 시간 산정 가능성이 있습니다. 계속할까요?`))return;
+  if(!uiConfirm(`검토한 ${uniqueMatches.length}개 기록을 적용하고 이전 동기화 기록은 대체할까요?${uniqueMatches.length!==matches.length?` 중복 ${matches.length-uniqueMatches.length}건은 제외됩니다.`:''}`))return;
   const backup=structuredClone(m.ledger||{}),previous=m.timeSyncInfo;
   try{
    applyHistorySync(m.ledger,{matches:uniqueMatches},m.userPersonaIdentity);
@@ -1561,16 +1578,16 @@ async function handlePanelClick(e){
    // v2: relationship events always involve USER and one rostered NPC.
    const s=branchState(),npcs=Object.entries(s.people).filter(([id])=>id!=='user');
    const hint=npcs.map(([id,p])=>`${id} = ${p.name}`).join('\n');
-   gestator=window.prompt(`임신 대상 ID (user 또는 NPC)\n${hint}`,'user');if(!gestator||!trackedRole(meta(),gestator))return;
-   donor=gestator==='user'?window.prompt(`상대 NPC ID\n${hint}`,npcs[0]?.[0]||''):'user';
+   gestator=uiPrompt(`임신 대상 ID (user 또는 NPC)\n${hint}`,'user');if(!gestator||!trackedRole(meta(),gestator))return;
+   donor=gestator==='user'?uiPrompt(`상대 NPC ID\n${hint}`,npcs[0]?.[0]||''):'user';
    if(!donor||!trackedRole(meta(),donor)||donor===gestator||(gestator!=='user'&&donor!=='user'))return setStatus('USER와 명단 NPC 사이의 사건만 기록할 수 있습니다');
   }else{
-   gestator=window.prompt('임신 대상: char / user (취소 가능)','char');if(!['char','user'].includes(gestator))return;
+   gestator=uiPrompt('임신 대상: char / user (취소 가능)','char');if(!['char','user'].includes(gestator))return;
    donor=gestator==='char'?'user':'char';
   }
-  const n=Number(window.prompt('이 장면에서 확인된 생식기관 내부 사정 횟수 (1~30)','1'));
+  const n=Number(uiPrompt('이 장면에서 확인된 생식기관 내부 사정 횟수 (1~30)','1'));
   if(!Number.isInteger(n)||n<1||n>30)return setStatus('횟수는 1~30의 정수');
-  if(!window.confirm('유효한 삽입과 생식기관 내부 사정이 모두 확인되었습니까?'))return;
+  if(!uiConfirm('유효한 삽입과 생식기관 내부 사정이 모두 확인되었습니까?'))return;
   await recordManualAt([{kind:'exposure',gestator,donor,penetration:true,deposition:true,depositions:n}],'노출 사건 기록 완료');return;
  }
  if(act==='export'){
@@ -1596,6 +1613,11 @@ function subscribe(){
  if(t.MESSAGE_RECEIVED)source.on(t.MESSAGE_RECEIVED,onMessage);
  if(t.GENERATION_STARTED)source.on(t.GENERATION_STARTED,updatePrompt);
 }
-function boot(){if(active)return;active=true;buildUI();subscribe();refresh();log('Loaded (no third-party dependencies)');}
+function initLanguage(){
+ let host='';try{host=localStorage.getItem('language')||navigator.language||'';}catch{}
+ const {lang,created}=resolveInitialLanguage(extension_settings,host);
+ setLanguage(lang);if(created)saveSettingsDebounced();
+}
+function boot(){if(active)return;active=true;initLanguage();buildUI();subscribe();refresh();log('Loaded (no third-party dependencies)');}
 // Module evaluation occurs after SillyTavern resolves its extension entrypoint.
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();

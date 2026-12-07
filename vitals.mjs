@@ -17,11 +17,11 @@ export function initialVitalBaseline(canon={},secondary='unknown',name=''){
  let emission=({alpha:61,omega:55,beta:20,unknown:44})[secondary]??44;
  emission+=(hash(key+':scent')%17)-8;
  const signals=[];
- if(matches(desc,[/체력(?:이|은)?\s*(?:약|부족|낮)/,/허약|병약|쇠약|만성\s*피로|몸이\s*약|frail|poor\s*stamina|chronically\s*(?:ill|tired)/i])){condition-=17;signals.push('체력 취약');}
- if(matches(desc,[/체력(?:이|은)?\s*(?:좋|강)|튼튼|건강한\s*체질|강인한\s*체력|운동선수|athletic|excellent\s*stamina|robust/i])){condition+=12;signals.push('체력 양호');}
- if(matches(desc,[/페로몬.{0,20}(?:강|진하|짙|폭발|넘치)|(?:strong|intense|overpowering)\s*pheromon/i])){emission+=22;signals.push('강한 페로몬 설정');}
- if(matches(desc,[/페로몬.{0,24}(?:약|희미|미약|거의\s*없|잘\s*느껴지지)|(?:weak|faint|subtle)\s*pheromon/i])){emission-=20;signals.push('약한 페로몬 설정');}
- if(matches(desc,[/페로몬.{0,22}(?:억제|차단|봉인)|pheromone\s*suppress/i])){emission-=23;signals.push('지속적 페로몬 억제 설정');}
+ if(matches(desc,[/체력(?:이|은)?\s*(?:약|부족|낮)/,/허약|병약|쇠약|만성\s*피로|몸이\s*약|体力(?:很|较|太)?(?:差|弱|不好|不足)|体弱|病弱|虚弱|多病|体质(?:很|较)?(?:差|弱)|frail|poor\s*stamina|chronically\s*(?:ill|tired)/i])){condition-=17;signals.push('체력 취약');}
+ if(matches(desc,[/체력(?:이|은)?\s*(?:좋|강)|튼튼|건강한\s*체질|강인한\s*체력|运动员|体力(?:很|较)?(?:好|强|充沛)|身体(?:很)?(?:强壮|健壮)|体格(?:强壮|健壮)|athletic|excellent\s*stamina|robust/i])){condition+=12;signals.push('체력 양호');}
+ if(matches(desc,[/페로몬.{0,20}(?:강|진하|짙|폭발|넘치)|信息素.{0,20}(?:浓烈|浓郁|浓厚|强烈|极强|很强|爆发|压迫)|(?:strong|intense|overpowering)\s*pheromon/i])){emission+=22;signals.push('강한 페로몬 설정');}
+ if(matches(desc,[/페로몬.{0,24}(?:약|희미|미약|거의\s*없|잘\s*느껴지지)|信息素.{0,24}(?:很淡|淡薄|稀薄|微弱|很弱|几乎没有|几乎闻不到)|(?:weak|faint|subtle)\s*pheromon/i])){emission-=20;signals.push('약한 페로몬 설정');}
+ if(matches(desc,[/페로몬.{0,22}(?:억제|차단|봉인)|信息素.{0,22}(?:被抑制|长期抑制|阻隔|封印|屏蔽)|pheromone\s*suppress/i])){emission-=23;signals.push('지속적 페로몬 억제 설정');}
  return {condition:clamp(condition),emission:clamp(emission),source:signals.length?'카드·페르소나 기반 추정':'개별 기초 추정',reasons:signals};
 }
 export function recalculateVitals(person,storyHours){
