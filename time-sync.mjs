@@ -3,7 +3,7 @@
 import {uniqKey} from './core.mjs';
 const PREFIX='history-time-sync:';
 const UNIT={시간:1,일:24,주:168,개월:720,달:720,분:1/60,hour:1,hours:1,day:24,days:24,week:168,weeks:168};
-const SKIP=/^(?:\s*(?:<|\{|\[)(?:script|style|system|metadata|ooc|설정|작가노트))/i;
+const SKIP=/^(?:\s*(?:<|\{|\[)(?:script|style|system|metadata|ooc|설정|작가노트|设定|作者注))/i;
 // Exact-duration phrases are candidates; approximate time-of-day changes are review-only.
 const KOREAN_NUM={하루:24,이틀:48,사흘:72,나흘:96,닷새:120,엿새:144,이레:168,일주일:168,보름:360,반나절:12,한나절:12};
 const LEXICAL=[
@@ -15,6 +15,35 @@ const LEXICAL=[
  [/(?:이틀|사흘|나흘|닷새|엿새|이레|일주일|보름|반나절|한나절)\s*(?:뒤|후|지나(?:고|서)?|흐른\s*뒤)/g,null],
  [/(?:다음\s*날\s*아침|다음\s*아침|이튿날\s*아침|날이\s*(?:밝(?:았|아)|새(?:었|고))|밤이\s*지나(?:고|자)|다음\s*날\s*저녁|며칠\s*(?:뒤|후)|몇\s*(?:시간|분|일|주|달)\s*(?:뒤|후)|한참\s*(?:뒤|후)|잠시\s*(?:뒤|후)|곧이어)/g,null],
 ];
+/* Chinese chats (stage 4). Kept in separate patterns so Korean matching is byte-for-byte unchanged. */
+const ZH_UNIT={小时:1,个小时:1,钟头:1,个钟头:1,天:24,日:24,周:168,个周:168,星期:168,个星期:168,礼拜:168,个礼拜:168,月:null,个月:null,分钟:1/60,分:1/60};
+const ZH_DIGIT={零:0,〇:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
+/** "3", "十二", "二十", "两", "半" -> number; anything else (几, 数, 多) -> NaN. */
+export function zhNumber(raw){
+ const v=String(raw||'').trim();
+ if(/^\d+(?:\.\d+)?$/.test(v))return Number(v);
+ if(v==='半')return 0.5;
+ if(!/^[零〇一二两三四五六七八九十百]+$/u.test(v))return NaN;
+ let total=0,cur=0;
+ for(const c of v){
+  if(c==='百'){total+=(cur||1)*100;cur=0;}
+  else if(c==='十'){total+=(cur||1)*10;cur=0;}
+  else cur=ZH_DIGIT[c];
+ }
+ return total+cur;
+}
+const ZH_NUM=String.raw`(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]{1,4}|半)`;
+const ZH_UNIT_RE=String.raw`(个?小时|个?钟头|天|日|个?星期|个?礼拜|个?周|个?月|分钟|分)`;
+// "三天后", "两个小时之后", "过了三天", "经过了五个小时", "一周过去了"
+const ZH_NUMERICAL=new RegExp(String.raw`(?:(?:又)?(?:过了|经过了?|度过了)\s*${ZH_NUM}\s*${ZH_UNIT_RE}(?:之?后|以后|过后)?|${ZH_NUM}\s*${ZH_UNIT_RE}(?:之后|以后|过后|后|过去了?))(?![的里内])`,'gu');
+const ZH_LEXICAL=[
+ [/一夜过去|过了一夜|一晚过去|过了一晚|一天过去了?|过了一天/gu,24],
+ [/第二天|次日|翌日|隔天|隔日/gu,null],
+ [/(?:第二天|次日|翌日)(?:早上|清晨|一早|晚上|傍晚)|天亮了|天(?:已经)?亮了|几(?:个)?(?:小时|天|日|周|星期|个月)(?:之?后|以后|过后)|过了(?:一会儿?|片刻|许久|好久|很久|半晌)|(?:一会儿?|片刻|许久|好久|很久|半晌)(?:之?后|以后)|不久(?:之?后|以后)|紧接着/gu,null],
+];
+const ZH_UNSURE=/(?:大约|大概|约莫|差不多|左右|上下|将近|似乎|好像|也许|多(?=[个小时钟头天日周星期礼拜月分]))/u;
+const ZH_CONTEXT=/(?:梦里|梦中|梦见|回忆|回想|记忆(?:中|里)|以前|曾经|从前|如果|假如|假设|要是|比如|或许|也许|小说里|台词里)/u;
+const ZH_CYCLE=/(?:^|[\s\n.!?。！？，,])(?:(CHAR|USER|角色|用户|对方|我的?|他的?|她的?)\s*的?\s*)?(发情期|发情热|热潮期|易感期)\s*(?:终于|突然|提前)?\s*(?:开始了?|来了|到了|爆发了?|发作了?|来临了?)/gu;
 const UNSURE=/(?:약|대략|대충|정도|쯤|가량|남짓|무렵|즈음|아마|것\s*같|듯(?:했|하다)|쯤|쯤|쯤)/;
 const CONTEXT=/(?:꿈(?:속|에서)|회상|기억(?:속|에서)|과거|예전에|옛날|만약|가정(?:하면|해)|예를\s*들|했을\s*텐데|일지도|소설\s*속|대사\s*속)/;
 function overlap(a,b){return a.start<b.end&&b.start<a.end;}
@@ -29,7 +58,7 @@ export function recoverHistoryTime(chat){
    if(occupied.some(r=>overlap({start,end},r)))return;
    occupied.push({start,end});
    const context=text.slice(Math.max(0,start-75),Math.min(text.length,end+60));
-   const caution=CONTEXT.test(context)?'회상/가정 등 비현재 서술일 수 있음':reason;
+   const caution=(CONTEXT.test(context)||ZH_CONTEXT.test(context))?'회상/가정 등 비현재 서술일 수 있음':reason;
    if(hours===null||caution){
     uncertain.push({key,index:i,offset:start,evidence,reason:caution||'정확한 경과 시간을 확정할 수 없음'});
     return;
@@ -59,6 +88,20 @@ export function recoverHistoryTime(chat){
     if(h===null){const label=Object.keys(KOREAN_NUM).find(k=>m[0].startsWith(k));if(label)h=KOREAN_NUM[label];}
     addTime(m.index,m.index+m[0].length,h,m[0]);
    }
+  }
+  // Chinese numerical durations ("三天后", "过了两个小时").
+  for(const m of text.matchAll(ZH_NUMERICAL)){
+   const amount=zhNumber(m[1]??m[3]), unit=m[2]??m[4];
+   let hours=Number.isFinite(amount)?amount*ZH_UNIT[unit]:null;
+   if(ZH_UNIT[unit]===null)hours=null;
+   const snippet=text.slice(Math.max(0,m.index-6),Math.min(text.length,m.index+m[0].length+6));
+   addTime(m.index,m.index+m[0].length,hours,m[0],ZH_UNSURE.test(snippet)?'대략적인 시간 표현':(ZH_UNIT[unit]===null?'달/개월 길이는 기준 날짜가 없어 확정 불가':''));
+  }
+  for(const [pattern,value] of ZH_LEXICAL)for(const m of text.matchAll(pattern))addTime(m.index,m.index+m[0].length,value,m[0]);
+  for(const m of text.matchAll(ZH_CYCLE)){
+   const role=m[1],person=/^(?:USER|用户)$/i.test(role||'')?'user':/^(?:CHAR|角色)$/i.test(role||'')?'char':null;
+   if(!person){warnings.push(`메시지 ${i+1}: 주기 시작 주체가 불명확하여 제외 (${m[0].trim().slice(0,55)})`);continue;}
+   matches.push({key,index:i,offset:m.index,kind:/易感/u.test(m[2])?'rut_start':'heat_start',person,evidence:m[0].trim(),speaker:message.is_user?'USER':'CHAR'});
   }
   const cycle=/(?:^|[\s\n.!?])(?:(CHAR|USER|캐릭터|유저|상대|나(?:는|의)?|그(?:는|의)?|그녀(?:는|의)?)\s*(?:의|가|는)?\s*)?(히트|러트|heat|rut)\s*(?:가|이|는)?\s*(?:시작(?:됐다|되었다|했다|함)?|발현(?:됐다|되었다|했다)?)/gi;
   for(const m of text.matchAll(cycle)){

@@ -1,4 +1,5 @@
 import {nonReproductiveDeposition} from './exposure-route.mjs';
+import {hasLabelScript} from './output-language.mjs';
 /* 그날의 사정 (Onthatday) · standalone pure state engine. No third-party extension code. */
 import {anatomyDefault} from './profile.mjs';
 import {initialVitalBaseline,recalculateVitals,validVitalNumber,CONDITION_OBSERVATIONS,PHEROMONE_OBSERVATIONS} from './vitals.mjs';
@@ -52,12 +53,12 @@ export function hash(s){let h=2166136261;for(const c of String(s)){h^=c.charCode
 export function dice(seed,tag){return parseInt(hash(`${seed}:${tag}`),16)/4294967296;}
 export function pickInt(seed,tag,lo,hi){return lo+Math.floor(dice(seed,tag)*(hi-lo+1));}
 export function uniqKey(m,i){const swipe=Number.isInteger(m?.swipe_id)?m.swipe_id:0;const text=String(m?.mes??'');return`${i}:${swipe}:${hash(text)}`;}
-export function normalizeSex(raw){const v=String(raw||'').toLowerCase().trim();return ['male','남성','남자','m'].includes(v)?'male':['female','여성','여자','f'].includes(v)?'female':['nonbinary','non-binary','논바이너리'].includes(v)?'nonbinary':'unknown';}
-export function normalizeABO(raw){const v=String(raw||'').toLowerCase().trim();return ['alpha','알파','a'].includes(v)?'alpha':['beta','베타','b'].includes(v)?'beta':['omega','오메가','o'].includes(v)?'omega':'unknown';}
+export function normalizeSex(raw){const v=String(raw||'').toLowerCase().trim();return ['male','남성','남자','m','男','男性','男人'].includes(v)?'male':['female','여성','여자','f','女','女性','女人'].includes(v)?'female':['nonbinary','non-binary','논바이너리','非二元'].includes(v)?'nonbinary':'unknown';}
+export function normalizeABO(raw){const v=String(raw||'').toLowerCase().trim();return ['alpha','알파','a','阿尔法','阿尔法型'].includes(v)?'alpha':['beta','베타','b','贝塔','贝塔型'].includes(v)?'beta':['omega','오메가','o','欧米伽','欧米茄','奥米伽'].includes(v)?'omega':'unknown';}
 export function inferExplicit(text){
  const s=String(text||'').slice(0,13000);
- const sexMatches=[...s.matchAll(/(?:^|[\s\n\[:(])(?:gender|성별|sex)\s*[:：=]\s*(male|female|남성|여성|남자|여자|nonbinary|논바이너리)(?=$|[^\p{L}\p{N}_])/igu)];
- const aboMatches=[...s.matchAll(/(?:^|[\s\n\[:(])(?:secondary\s*(?:sex|gender)|제2성별|2차\s*성별|abo)\s*[:：=]\s*(alpha|beta|omega|알파|베타|오메가)(?=$|[^\p{L}\p{N}_])/igu)];
+ const sexMatches=[...s.matchAll(/(?:^|[\s\n\[:(，、（；])(?:gender|성별|sex|性别)\s*[:：=]\s*(male|female|남성|여성|남자|여자|nonbinary|논바이너리|男性|女性|男人|女人|男|女|非二元)(?=$|[^\p{L}\p{N}_])/igu)];
+ const aboMatches=[...s.matchAll(/(?:^|[\s\n\[:(，、（；])(?:secondary\s*(?:sex|gender)|제2성별|2차\s*성별|abo|第二性别|第二性征|ABO\s*性别)\s*[:：=]\s*(alpha|beta|omega|알파|베타|오메가|阿尔法|贝塔|欧米伽|欧米茄)(?=$|[^\p{L}\p{N}_])/igu)];
  const shapeMatches=[...s.matchAll(/(?:anatomy|신체\s*유형|생식기\s*유형)\s*[:：=]\s*(female_alpha_combined|female_only|combined|vaginal_only|male_only|복합형|컨트보이형|남성\s*생식기형|여성\s*생식기형|여성\s*알파\s*복합형)/ig)];
  const shape=shapeMatches.length?shapeMatches.at(-1)[1].toLowerCase():null;
  return {sex:sexMatches.length?normalizeSex(sexMatches.at(-1)[1]):'unknown',secondary:aboMatches.length?normalizeABO(aboMatches.at(-1)[1]):'unknown',anatomy:shape===null?null:shape==='컨트보이형'?'vaginal_only':shape.includes('여성')&&shape.includes('복합')?'female_alpha_combined':shape.includes('여성')?'female_only':shape.includes('남성')?'male_only':shape==='복합형'?'combined':shape};
@@ -364,7 +365,7 @@ function updateWindow(state,gestator,ovulation){
 }
 function applyPreference(p,e){
  const id=String(e.preference||'').slice(0,80);if(!id)return;
- const label=(typeof e.label==='string'&&/[가-힣]/u.test(e.label))?e.label.trim().slice(0,80):'';
+ const label=(typeof e.label==='string'&&hasLabelScript(e.label))?e.label.trim().slice(0,80):'';
  const levels=['latent','liked','strongly_liked','disliked','restricted'];
  if(!levels.includes(e.level))return;
  const all=[...p.preferences.confirmed,...p.preferences.latent];
