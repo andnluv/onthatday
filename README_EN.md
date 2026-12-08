@@ -61,7 +61,7 @@ Check for duplicate active entries if you have already imported the same World I
 ## License
 
 - Non-commercial personal use only; commercial use is prohibited.
-- Modifications for personal use are allowed; if you publish one, credit the original author (andnluv) and link the source.
+- Modifications for personal use are allowed; publishing one requires the author's permission and must credit the original author (andnluv) and link the source.
 - Redistributing the original or a modified version requires the author's prior permission.
 - See [LICENSE](LICENSE) for details.
 
