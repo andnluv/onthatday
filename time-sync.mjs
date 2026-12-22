@@ -46,6 +46,30 @@ const ZH_CONTEXT=/(?:梦里|梦中|梦见|回忆|回想|记忆(?:中|里)|以前
 const ZH_CYCLE=/(?:^|[\s\n.!?。！？，,])(?:(CHAR|USER|角色|用户|对方|我的?|他的?|她的?)\s*的?\s*)?(发情期|发情热|热潮期|易感期)\s*(?:终于|突然|提前)?\s*(?:开始了?|来了|到了|爆发了?|发作了?|来临了?)/gu;
 const UNSURE=/(?:약|대략|대충|정도|쯤|가량|남짓|무렵|즈음|아마|것\s*같|듯(?:했|하다)|쯤|쯤|쯤)/;
 const CONTEXT=/(?:꿈(?:속|에서)|회상|기억(?:속|에서)|과거|예전에|옛날|만약|가정(?:하면|해)|예를\s*들|했을\s*텐데|일지도|소설\s*속|대사\s*속)/;
+/* "3일 뒤에 보자", "two days later we will leave": a plan is not elapsed time. */
+const ELAPSED=/지나|지난|지났|흘러|흘렀|흐른|흐르|경과|passed|elapsed|过了|過了|度过|过去|过后/i;
+const QUOTES=[['“','”'],['「','」'],['『','』'],['‘','’']];
+/** Whether offset is inside spoken dialogue in its own paragraph. */
+function inQuote(text,at){
+ const head=text.slice(text.lastIndexOf('\n',at-1)+1,at);
+ if((head.match(/"/g)||[]).length%2)return true;
+ return QUOTES.some(([a,b])=>head.lastIndexOf(a)>head.lastIndexOf(b));
+}
+/** 할/갈/볼 + 것이다·거야·게: the syllable before must carry a final ㄹ. */
+const futureKo=tail=>{
+ if(/(?:[가-힣]자(?:고|꾸나)?|까(?:요|지)?|[ㄱ-ㅎ가-힣]래(?:요)?|(?:으)?세요|십시오|겠[가-힣]*|예정[가-힣\s]*|기로\s*[가-힣]*|(?:하|가|오|보|만나|돌아오|떠나)려(?:고|는|면)[가-힣\s]*)$/.test(tail))return true;
+ if(/겠다(?:고|는)|(?:하|가|오|보|만나)자(?:고|는)/.test(tail))return true;
+ const m=/([가-힣])\s*(?:게(?:요)?|거(?:야|예요|다|지)|것(?:이다|입니다|이며|이고)?|테니[가-힣]*)$/.exec(tail);
+ return !!m&&(m[1].charCodeAt(0)-0xac00)%28===8;
+};
+/** A plan, promise or deadline ("in three days we leave"), judged from its own sentence. */
+function plannedTime(text,start,end){
+ const rest=text.slice(end,end+90),stop=rest.search(/[.!?。！？…\n"”」』]/);
+ const tail=(stop<0?rest:rest.slice(0,stop)).trim();
+ if(futureKo(tail))return true;
+ const before=text.slice(Math.max(0,start-40),start).split(/[.!?。！？…\n"“「『]/).pop();
+ return /\b(?:will|shall|going to|gonna|let's|let us)\b|['’]ll\b/i.test(before+' '+tail)||/(?:会|将|要|打算|准备|再见|见面|吧$|出发$)/u.test(tail);
+}
 function overlap(a,b){return a.start<b.end&&b.start<a.end;}
 export function recoverHistoryTime(chat){
  const matches=[],warnings=[],uncertain=[];
@@ -58,7 +82,8 @@ export function recoverHistoryTime(chat){
    if(occupied.some(r=>overlap({start,end},r)))return;
    occupied.push({start,end});
    const context=text.slice(Math.max(0,start-75),Math.min(text.length,end+60));
-   const caution=(CONTEXT.test(context)||ZH_CONTEXT.test(context))?'회상/가정 등 비현재 서술일 수 있음':reason;
+   const caution=(CONTEXT.test(context)||ZH_CONTEXT.test(context))?'회상/가정 등 비현재 서술일 수 있음':reason
+    ||(!ELAPSED.test(evidence)&&(inQuote(text,start)||plannedTime(text,start,end))?'앞으로의 약속·예정일 수 있음':'');
    if(hours===null||caution){
     uncertain.push({key,index:i,offset:start,evidence,reason:caution||'정확한 경과 시간을 확정할 수 없음'});
     return;

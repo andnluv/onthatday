@@ -88,8 +88,10 @@ export function multiRecords(chat=[],ledger={},roster=[],personaId=''){
  for(let i=0;i<chat.length;i++){
   const msg=chat[i];if(!msg)continue;
   const record=ledger[uniqKey(msg,i)];
-  if(!record||(record.personaId&&personaId&&record.personaId!==personaId))continue;
-  const events=(record.events||[]).filter(e=>e.kind==='time_advance'||involved(e));
+  if(!record)continue;
+  // Another USER persona: keep the shared clock and NPC-only events, as single mode does.
+  const foreign=!!(record.personaId&&personaId&&record.personaId!==personaId);
+  const events=(record.events||[]).filter(e=>e.kind==='time_advance'||involved(e)&&!(foreign&&PERSON_FIELDS.some(f=>e[f]==='user')));
   if(events.length)rows.push({index:i,events});
  }
  return rows;

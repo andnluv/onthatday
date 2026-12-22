@@ -1,6 +1,6 @@
 import {recoverHistoryTime,applyHistorySync,syncedHistoryEventCount} from './time-sync.mjs';
 import {collectHistorySources,historySnapshot,buildHistoryCandidates,appendHistorySelections,countHistoryStateEvents,matchingRecordedEvents,eventIdentity,buildMultiHistoryCandidates,appendMultiHistorySelections,applyHistoryPresence} from './history-state.mjs';
-import {DEFAULT_CONFIG, VERSION,hash,uniqKey,sortedRecords,replay,inferExplicit,formatPrompt,cycleDisplay,cycleForecast,cycleMode,bondEffects,bondSeparationStress,effectivePheromoneResponse,pressureScore,clamp,pregnancyBlocked} from './core.mjs';
+import {DEFAULT_CONFIG, VERSION,hash,uniqKey,realignLedger,sortedRecords,replay,inferExplicit,formatPrompt,cycleDisplay,cycleForecast,cycleMode,bondEffects,bondSeparationStress,effectivePheromoneResponse,pressureScore,clamp,pregnancyBlocked} from './core.mjs';
 import {parseModelOutput,buildAnalyzerUserPrompt,bondStateSummary,analyzerSystem,parseModelResult,buildMultiAnalyzerUserPrompt} from './analyzer.mjs';
 import {ROSTER_LIMIT,personIdForTarget,targetIdForPerson,upgradeTracking,addToRoster,removeFromRoster,buildMultiCanon,buildMultiOverrides,multiRecords,presenceCandidates,analyzerPeople,multiExistingState,unverifiedSceneEvents,scenePresence,isMultiV2,trackingKey,rosterPersonIds,isTrackedPerson,multiAnalysisRecord,appendManualRecord} from './multi-npc.mjs';
 import {profileSystem,PROFILE_FIELDS,SetupJsonFormatError,normalizeSetupProposal,completeInitialIdentityProposal,alignInitialPhysiologyProposal,missingInitialSecondaryRoles,mergeSelectedPreferences,anatomyChoices,anatomyDefault} from './profile.mjs';
@@ -257,6 +257,8 @@ function npcTracking(m){
 // people are the roster. Async results are checked against trackKey(), not activeId.
 function selectedNpcId(m){const t=npcTracking(m);return t.mode==='multi'?t.activeId:MAIN_TARGET;}
 function multiV2(m){return !!m&&isMultiV2(npcTracking(m));}
+// Ledger that replay() actually reads in the current mode.
+function clockLedger(m){return multiV2(m)?(npcTracking(m).multiLedger??={}):(m.ledger??={});}
 function trackKey(m){return trackingKey(npcTracking(m),selectedNpcId(m));}
 // Engine view (replay/injection). Single and v1 modes: identical to effectiveCanon/Overrides.
 function engineCanon(m){if(!multiV2(m))return effectiveCanon(m);const t=npcTracking(m);return buildMultiCanon(m.canon.user,t.targets,t.roster);}
@@ -372,7 +374,7 @@ function renderNpcTarget(){
  <label class="abop-fieldlabel">검색/저장된 인물<select id="abop-npc-select"><option value="">NPC 선택…</option>${options.map(x=>`<option value="${html(x.id)}" ${(npcPreviewId||active?.id)===x.id?'selected':''}>${html(x.name)} · ${html(x.source||'직접 추가')}${x.sources?.length>1?` (+${x.sources.length-1}개 출처)`:''}${t.targets[x.id]?' · 저장됨':x.needsReview?' · AI 후보(확인 필요)':''}</option>`).join('')}</select></label>
  ${preview?`<details class="abop-advanced"><summary>선택한 후보 정보 확인${preview.needsReview?' · AI 보조 후보':''}</summary><p class="abop-muted">원본: ${html((preview.sources?.length?preview.sources:[preview.source]).join(' / '))} · 선택하기 전 내용 확인 가능</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow-y:auto">${html(String(preview.card||'').slice(0,2200))}</pre></details>`:''}
  <div class="abop-actions"><button type="button" class="abop-primary" data-action="selectNpc">${v2?'명단에 추가':'이 NPC 추적'}</button></div>
- <details><summary>＋ NPC 직접 추가</summary><label class="abop-fieldlabel">이름<input id="abop-npc-name" maxlength="100" placeholder="캐릭터 이름" /></label>
+ <details data-open-key="npcAdd"${openAttr('npcAdd')}><summary>＋ NPC 직접 추가</summary><label class="abop-fieldlabel">이름<input id="abop-npc-name" maxlength="100" placeholder="캐릭터 이름" /></label>
  <label class="abop-fieldlabel">다른 이름·호칭 (쉼표로 구분)<input id="abop-npc-aliases" placeholder="영문명, 별명" /></label>
  <label class="abop-fieldlabel">프로필 설명 (선택)<textarea id="abop-npc-description" rows="6" placeholder="월드 인포에 없거나 직접 수정하고 싶은 설정을 입력하세요"></textarea></label>
  <button type="button" data-action="addNpc">${v2?'NPC 추가하고 명단에 넣기':'NPC 추가하고 추적'}</button></details></div>`:''}
@@ -442,7 +444,34 @@ function updatePrompt(){
   c.setExtensionPrompt(PROMPT,body,0,0,false,0);
  }catch(e){console.warn('[그날의 사정] prompt injection unavailable',e);}
 }
-function refresh(){meta();syncCanon();state=branchState();updatePrompt();render();}
+// Records are keyed by message number + text. When an earlier message is deleted, later
+// records are moved to the new number of the same text instead of dropping out of the state.
+function realignLedgers(){
+ const m=meta(false);if(!m)return;
+ const chat=S().chat||[],t=m.npcTracking;
+ const moved=[m.ledger,t?.multiLedger,...Object.values(t?.ledgers||{})].reduce((n,ledger)=>n+realignLedger(chat,ledger),0);
+ if(moved)void persist();
+ knownKeys={chatId:S().chatId,keys:chat.map((x,i)=>x?uniqKey(x,i):'')};
+}
+// Editing a message changes its key. Move its records to the new key so a typo fix does not drop them.
+let knownKeys={chatId:'',keys:[]};
+function onEdited(id){
+ const m=meta(false),i=Number(id),msg=S().chat?.[i];let kept=0;
+ if(m&&msg&&knownKeys.chatId===S().chatId){
+  const old=knownKeys.keys[i],next=uniqKey(msg,i),t=m.npcTracking;
+  // Same number and swipe only: a different swipe is a different response, not an edit.
+  if(old&&old!==next&&old.split(':')[1]===next.split(':')[1]){
+   for(const ledger of [m.ledger,t?.multiLedger,...Object.values(t?.ledgers||{})]){
+    if(!ledger?.[old]||ledger[next])continue;
+    ledger[next]=ledger[old];delete ledger[old];kept+=(ledger[next].events||[]).filter(e=>e.kind!=='scene_unverified').length;
+   }
+   if(kept)void persist();
+  }
+ }
+ onEvent();
+ if(kept)setStatus(`편집한 메시지의 기록 ${kept}건을 유지했습니다. 내용이 달라졌으면 다시 분석하세요`);
+}
+function refresh(){meta();syncCanon();realignLedgers();state=branchState();updatePrompt();render();}
 function eventIDFor(messageKey,i){return `${messageKey}/e${i}`;}
 // Resolve the response that a chat message number belongs to: an assistant message is itself,
 // a USER message maps to the response right after it (analysis records are keyed by the response).
@@ -697,9 +726,9 @@ async function initialProfileAnalyze(){
  try{
   const setupInput=buildProfileSetupInput(effectiveCanon(m),effectiveOverrides(m));
   const setupMax=normalizeSetupOutputTokens(sharedAnalysisSettings().setupMaxTokens);
+  const lang=outputLanguage(),system=profileSystem(lang);
   let draft;
   try{
-   const lang=outputLanguage(),system=profileSystem(lang);
    const result=await analysisRequest(system,setupInput,setupMax);
    draft=normalizeSetupProposal(result,chatId);
    completeInitialIdentityProposal(draft,{canon:effectiveCanon(m),overrides:effectiveOverrides(m),seed:`${m.seed}:${targetId}:${originalPersona}`});
@@ -901,7 +930,7 @@ function renderTimeSyncPreview(m){
  if(!p||p.chatId!==S().chatId)return note;
  const r=p.result,items=r.matches;
  return `<section class="abop-frame"><header>동기화 분석 미리보기</header>
- <p>확정 후보 ${items.length}건 · 시간 확인 필요 ${(r.uncertain||[]).length}건 / 검색 메시지 ${r.scanned}건 · 기존 동기화 기록 ${syncedHistoryEventCount(m.ledger)}건</p>
+ <p>확정 후보 ${items.length}건 · 시간 확인 필요 ${(r.uncertain||[]).length}건 / 검색 메시지 ${r.scanned}건 · 기존 동기화 기록 ${syncedHistoryEventCount(clockLedger(m))}건</p>
  <p class="abop-muted">아래 단서는 확정 사실이 아닌 문자열 기반 후보입니다. 대사·회상·중복 서술을 포함할 수 있습니다. 잘못된 항목이 있으면 체크를 해제하세요.</p>
  ${items.length?`<div class="abop-sync-results">${items.map((x,i)=>`<label class="abop-line"><input type="checkbox" data-sync-index="${i}" checked> 메시지 ${x.index+1} · ${html(x.speaker)} · ${html(x.kind==='time_advance'?`+${x.hours}시간`:`${personRoleLabel(x.person)} ${eventKindLabel(x.kind)}`)} — ${html(x.evidence)}</label>`).join('')}</div>`:'<p>확실한 시간 단서를 찾지 못했습니다. 기존 기록은 변경되지 않습니다.</p>'}
  ${(r.uncertain||[]).slice(0,25).map(x=>`<p class="abop-muted">시간 확인 필요 · 메시지 ${x.index+1}: ${html(x.evidence)} — ${html(x.reason)}</p>`).join('')}
@@ -1124,17 +1153,51 @@ function syncTrackerViewport(){
  node.style.setProperty('--abop-viewport-left',`${Math.max(0,Math.round(left))}px`);
  node.style.setProperty('--abop-viewport-top',`${Math.max(0,Math.round(top))}px`);
 }
+// Re-rendering replaces every field, and an analysis can finish while the user is still typing.
+// Fields without an autosave, unchecked review rows and the focused field are carried over.
+const DRAFT_FIELDS='#abop-npc-name,#abop-npc-aliases,#abop-npc-description,[id^="abop-newpref-"],#abop-hours,select[id^="abop-drug-"]';
+let shownPreview={time:null,history:null,chatId:null},composing=false,renderLater=false;
+function clearDrafts(...ids){for(const id of ids){const node=el(id);if(node)node.value='';}}
+function takeDrafts(root){
+ const fields=[...root.querySelectorAll(DRAFT_FIELDS)].filter(x=>x.value).map(x=>[x.id,x.value]);
+ const off=name=>[...root.querySelectorAll(`input[${name}]:not(:checked)`)].map(x=>x.getAttribute(name));
+ const a=document.activeElement;let focus=null;
+ if(a&&root.contains(a)&&a.matches('input:not([type="checkbox"]),textarea')){
+  const attrs=[...a.attributes].filter(x=>x.name==='id'||x.name.startsWith('data-')).map(x=>`[${x.name}="${CSS.escape(x.value)}"]`).join('');
+  let range=null;try{range=[a.selectionStart,a.selectionEnd];}catch{}
+  if(attrs)focus={selector:a.tagName.toLowerCase()+attrs,value:a.value,changed:a.value!==a.defaultValue,range};
+ }
+ return {fields,focus,syncOff:shownPreview.time&&shownPreview.time===timeSyncPreview?off('data-sync-index'):[],historyOff:shownPreview.history&&shownPreview.history===historyStatePreview?off('data-history-state'):[]};
+}
+function putDrafts(root,d){
+ for(const [id,value] of d.fields){const node=el(id);if(node&&root.contains(node))node.value=value;}
+ for(const [name,list] of [['data-sync-index',d.syncOff],['data-history-state',d.historyOff]])for(const v of list){const node=[...root.querySelectorAll(`input[${name}]`)].find(x=>x.getAttribute(name)===v);if(node)node.checked=false;}
+ const f=d.focus,node=f&&root.querySelector(f.selector);if(!node)return;
+ if(f.changed&&node.value!==f.value){
+  node.value=f.value;
+  // A value set from code does not raise change on blur, so an autosave field would lose it.
+  if(!node.matches(DRAFT_FIELDS))node.addEventListener('blur',()=>{if(node.isConnected&&node.value!==node.defaultValue)node.dispatchEvent(new Event('change',{bubbles:true}));},{once:true});
+ }
+ node.focus({preventScroll:true});try{if(f.range?.[0]!=null)node.setSelectionRange(...f.range);}catch{}
+}
 function render(){
  const root=el('abop-panel');if(!root)return;
+ // Replacing the field in the middle of Hangul/Hanzi composition would break the character being typed.
+ if(panelOpen&&composing){renderLater=true;return;}
+ renderLater=false;
+ // Drafts belong to the chat they were typed in.
+ const drafts=panelOpen&&(!shownPreview.chatId||shownPreview.chatId===S()?.chatId)?takeDrafts(root):null;
  const previousScroll=root.querySelector('.abop-main')?.scrollTop||0;
  root.classList.toggle('abop-visible',panelOpen);
  if(panelOpen)syncTrackerViewport();
  const m=meta(false);
  const theme=m?.config?.uiTheme||'auto';
  root.dataset.theme=theme==='light'||theme==='dark'?theme:(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches?'dark':'light');
- root.innerHTML=translateHtml(`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ON THAT DAY</small></strong><span class="abop-version">v1.3.0</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
+ root.innerHTML=translateHtml(`<div class="abop-window"><div class="abop-top"><span class="abop-brandmark" aria-hidden="true"></span><strong>그날의 사정 <small>ON THAT DAY</small></strong><span class="abop-version">v1.3.1</span><button title="테마 전환" aria-label="테마 전환" data-action="themeCycle" class="abop-theme-button">◐</button><button title="닫기" aria-label="닫기" data-action="close">✕</button></div>
  <div class="abop-shell"><nav class="abop-nav">${[['status','상태','▦'],['setup','초기 설정','◈'],['cycles','주기','◷'],['fertility','임신','✦'],['preferences','취향','♥'],['scenes','장면','▣'],['settings','설정','⚙']].map(([id,label,icon])=>`<button data-tab="${id}" class="${tab===id?'selected':''}"><span>${icon}</span><small>${label}</small></button>`).join('')}</nav>
  <main class="abop-main"><div class="abop-subhead"><span>◈ ${({'status':'상태','setup':'초기 설정','cycles':'주기','fertility':'임신','preferences':'취향','scenes':'장면','settings':'설정'}[tab]||tab.toUpperCase())} / ${html(S()?.chatId?'현재 채팅':'채팅 없음')}</span><span class="abop-dot">● ${working?'분석 중':'준비됨'}</span></div>${selectedSection()}</main></div><footer class="abop-statusbar" id="abop-statusline" role="status" aria-live="polite">${html(status)}</footer></div>`);
+ if(drafts)putDrafts(root,drafts);
+ shownPreview={time:timeSyncPreview,history:historyStatePreview,chatId:S()?.chatId||null};
  const scrollArea=root.querySelector('.abop-main');if(scrollArea)scrollArea.scrollTop=previousScroll;
 }
 function openTrackerPanel(){
@@ -1147,7 +1210,8 @@ function buildUI(){
  // Remove a surviving old floating launcher if extensions hot-reload in place.
  el('abop-open')?.remove();
  if(!el('abop-panel')){
-  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',translateText('그날의 사정'));panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);panel.addEventListener('toggle',handlePanelToggle,true);document.body.appendChild(panel);
+  const panel=document.createElement('div');panel.id='abop-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',translateText('그날의 사정'));panel.addEventListener('click',handlePanelClick);panel.addEventListener('change',handlePanelChange);panel.addEventListener('toggle',handlePanelToggle,true);
+  panel.addEventListener('compositionstart',()=>{composing=true;});panel.addEventListener('compositionend',()=>{composing=false;if(renderLater)setTimeout(render);});document.body.appendChild(panel);
  }
  if(!window.__abopViewportListenerInstalled){
   window.__abopViewportListenerInstalled=true;
@@ -1279,7 +1343,7 @@ async function addManualEvents(events,atIndex=null){
  const rows=events.map((e,i)=>({...e,id:`${key}/manual:${Date.now()}:${i}`,...(e.kind==='bond'?{allowMultipleAtCreation:m.config.asymmetricBond===true}:{})}));
  if(target!==MAIN_TARGET){
   const shared=rows.filter(sharedEvent),local=rows.filter(e=>!sharedEvent(e));
-  if(shared.length){const base=m.ledger[key]||{events:[],manual:[]};base.events.push(...shared);base.manual.push(...shared);base.personaId=m.userPersonaIdentity;m.ledger[key]=base;}
+  if(shared.length){const base=m.ledger[key]||{events:[],manual:[]};base.events??=[];base.manual??=[];base.events.push(...shared);base.manual.push(...shared);base.personaId=m.userPersonaIdentity;m.ledger[key]=base;}
   rec.manual.push(...local);rec.events.push(...local);
  }else{rec.manual.push(...rows);rec.events.push(...rows);}
  rec.personaId=m.userPersonaIdentity;ledger[key]=rec;const saved=await persist();refresh();
@@ -1334,6 +1398,7 @@ async function handlePanelClick(e){
   let target;try{target=namedTarget(name,description,'직접 추가',aliases);}catch(e){return setStatus(e.message);}
   const t=npcTracking(m);if(t.targets[target.id])return setStatus('이미 추가된 NPC입니다. 목록에서 해당 인물을 선택해 주세요');
   t.targets[target.id]={...target,overrides:{}};
+  clearDrafts('abop-npc-name','abop-npc-aliases','abop-npc-description');
   if(isMultiV2(t))return addRosterTarget(m,target.id);
   await switchNpc(target.id);return;
  }
@@ -1470,6 +1535,7 @@ async function handlePanelClick(e){
   if(!/^[\p{L}\p{N}_ -]{2,80}$/u.test(tag))return setStatus('취향 이름은 글자·숫자·공백·밑줄로 2~80자 입력하세요');
   if([...d.confirmed,...d.latent].some(p=>p.id.toLowerCase()===tag.toLowerCase()))return setStatus('이미 제안된 취향입니다');
   d.latent.push({id:tag,level:'latent',reason:'사용자가 직접 추가한 후보',source:'custom',checked:true});
+  if(input)input.value='';
   await persist();refresh();setStatus(`새 취향 후보 추가: ${preferenceLabel(tag)}`);return;
  }
 
@@ -1533,27 +1599,29 @@ async function handlePanelClick(e){
   const m=meta(),c=S(),p=timeSyncPreview;
   if(!p||p.chatId!==c.chatId)return setStatus('현재 채팅과 동기화 분석 대상이 다릅니다');
   const selected=new Set([...el('abop-panel').querySelectorAll('input[data-sync-index]:checked')].map(t=>Number(t.dataset.syncIndex)));
-  const matches=p.result.matches.filter((_,i)=>selected.has(i));
+  // v2 has no CHAR slot, so cycle events without a named NPC cannot be attributed there.
+  const v2=multiV2(m),ledger=clockLedger(m);
+  const matches=p.result.matches.filter((x,i)=>selected.has(i)&&!(v2&&x.person==='char'));
   if(!matches.length)return setStatus('적용할 단서를 선택하세요');
   // Historical state reanalysis may already have restored this event. Do not
   // count the same message's time skip (or cycle start) a second time.
   const uniqueMatches=matches.filter(x=>{
    const next=(S().chat||[])[x.index+1];
    const adjacentBotKey=next&&!next.is_user&&!next.is_system?uniqKey(next,x.index+1):null;
-   const recorded=[...(m.ledger?.[x.key]?.events||[]),...(adjacentBotKey?(m.ledger?.[adjacentBotKey]?.events||[]):[])];
+   const recorded=[...(ledger[x.key]?.events||[]),...(adjacentBotKey?(ledger[adjacentBotKey]?.events||[]):[])];
    return !recorded.some(e=>!String(e.id||'').startsWith('history-time-sync:')&&eventIdentity(e)===eventIdentity(x));
   });
   if(!uniqueMatches.length)return setStatus('선택한 단서는 이미 다른 사건 기록에 반영되어 있습니다. 중복 적용하지 않았습니다.');
-  const existing=Object.values(m.ledger||{}).flatMap(r=>r?.events||[]).filter(e=>e.kind==='time_advance'&&!String(e.id).startsWith('history-time-sync:'));
+  const existing=Object.values(ledger).flatMap(r=>r?.events||[]).filter(e=>e.kind==='time_advance'&&!String(e.id).startsWith('history-time-sync:'));
   if(existing.length&&!uiConfirm(`이미 시간 진행 사건 ${existing.length}건이 기록되어 있습니다. 중복 시간 산정 가능성이 있습니다. 계속할까요?`))return;
   if(!uiConfirm(`검토한 ${uniqueMatches.length}개 기록을 적용하고 이전 동기화 기록은 대체할까요?${uniqueMatches.length!==matches.length?` 중복 ${matches.length-uniqueMatches.length}건은 제외됩니다.`:''}`))return;
-  const backup=structuredClone(m.ledger||{}),previous=m.timeSyncInfo;
+  const backup=structuredClone(ledger),previous=m.timeSyncInfo;
   try{
-   applyHistorySync(m.ledger,{matches:uniqueMatches},m.userPersonaIdentity);
+   applyHistorySync(ledger,{matches:uniqueMatches},m.userPersonaIdentity);
    m.timeSyncInfo={count:uniqueMatches.length,appliedAt:new Date().toISOString(),chatId:c.chatId};
    if(!await persist())throw new Error('메타데이터 저장 실패');
    timeSyncPreview=null;refresh();setStatus(`기존 채팅 시간 동기화 ${uniqueMatches.length}건 적용 완료`);
-  }catch(err){m.ledger=backup;m.timeSyncInfo=previous;refresh();setStatus(`동기화 실패: ${err.message}`);}
+  }catch(err){if(v2)npcTracking(m).multiLedger=backup;else m.ledger=backup;m.timeSyncInfo=previous;refresh();setStatus(`동기화 실패: ${err.message}`);}
   return;
  }
  if(act==='rebuild'){refresh();setStatus('선택 분기 상태 재계산 완료');return;}
@@ -1562,6 +1630,7 @@ async function handlePanelClick(e){
  if(act==='advance'){
   const n=Number(el('abop-hours')?.value);
   if(!Number.isFinite(n)||n<=0||n>8760)return setStatus('0보다 크고 8760 이하인 시간 입력');
+  clearDrafts('abop-hours');
   await addManualEvents([{kind:'time_advance',hours:n}]);setStatus(`시간 +${n}h 반영`);return;
  }
  if(act==='recordMedication'){
@@ -1605,11 +1674,14 @@ function onEvent(){if(npcScanChatId!==S().chatId){npcCandidates=[];npcReviewEntr
 function onMessage(){
  refresh();const m=meta(false);if(!m?.config?.autoAnalyze||!m.config.enabled||!currentNpcReady(m))return;
  // Allow the host to finish appending and selecting the final swipe before analysis.
- setTimeout(()=>{analyzeLatest().catch(err=>console.error(err));},350);
+ // If another analysis is still running, wait for it instead of dropping this response.
+ const run=(tries=0)=>{if(working&&tries<240)return void setTimeout(run,500,tries+1);analyzeLatest().catch(err=>console.error(err));};
+ setTimeout(run,350);
 }
 function subscribe(){
  const c=S(),source=c.eventSource,t=c.event_types||{};if(!source?.on)return;
- for(const name of ['CHAT_CHANGED','CHAT_CREATED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED','PERSONA_CHANGED','PERSONA_UPDATED','PERSONA_RENAMED','CHARACTER_EDITED','WORLDINFO_UPDATED','WORLDINFO_SETTINGS_UPDATED'])if(t[name])source.on(t[name],onEvent);
+ for(const name of ['CHAT_CHANGED','CHAT_CREATED','MESSAGE_SWIPED','MESSAGE_DELETED','PERSONA_CHANGED','PERSONA_UPDATED','PERSONA_RENAMED','CHARACTER_EDITED','WORLDINFO_UPDATED','WORLDINFO_SETTINGS_UPDATED'])if(t[name])source.on(t[name],onEvent);
+ if(t.MESSAGE_EDITED)source.on(t.MESSAGE_EDITED,onEdited);
  if(t.MESSAGE_RECEIVED)source.on(t.MESSAGE_RECEIVED,onMessage);
  if(t.GENERATION_STARTED)source.on(t.GENERATION_STARTED,updatePrompt);
 }

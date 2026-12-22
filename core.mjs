@@ -53,6 +53,24 @@ export function hash(s){let h=2166136261;for(const c of String(s)){h^=c.charCode
 export function dice(seed,tag){return parseInt(hash(`${seed}:${tag}`),16)/4294967296;}
 export function pickInt(seed,tag,lo,hi){return lo+Math.floor(dice(seed,tag)*(hi-lo+1));}
 export function uniqKey(m,i){const swipe=Number.isInteger(m?.swipe_id)?m.swipe_id:0;const text=String(m?.mes??'');return`${i}:${swipe}:${hash(text)}`;}
+/** Move records whose message number changed (an earlier message was deleted) to the same text's new number.
+ * Only exact text+swipe matches are moved, nearest number first; edited or replaced texts are left alone. */
+export function realignLedger(chat,ledger){
+ if(!ledger||!Object.keys(ledger).length)return 0;
+ const keys=(chat||[]).map((m,i)=>m?uniqKey(m,i):''),live=new Set(keys);
+ const orphans=Object.keys(ledger).filter(k=>!live.has(k)&&/^\d+:\d+:/.test(k));
+ if(!orphans.length)return 0;
+ const free=new Map();
+ keys.forEach((k,i)=>{if(k&&!ledger[k]){const tail=k.slice(k.indexOf(':')+1);(free.get(tail)||free.set(tail,[]).get(tail)).push(i);}});
+ let moved=0;
+ for(const old of orphans.sort((a,b)=>parseInt(a,10)-parseInt(b,10))){
+  const at=parseInt(old,10),spots=free.get(old.slice(old.indexOf(':')+1));
+  if(!spots?.length)continue;
+  spots.sort((a,b)=>Math.abs(a-at)-Math.abs(b-at)||a-b);
+  ledger[keys[spots.shift()]]=ledger[old];delete ledger[old];moved++;
+ }
+ return moved;
+}
 export function normalizeSex(raw){const v=String(raw||'').toLowerCase().trim();return ['male','남성','남자','m','男','男性','男人'].includes(v)?'male':['female','여성','여자','f','女','女性','女人'].includes(v)?'female':['nonbinary','non-binary','논바이너리','非二元'].includes(v)?'nonbinary':'unknown';}
 export function normalizeABO(raw){const v=String(raw||'').toLowerCase().trim();return ['alpha','알파','a','阿尔法','阿尔法型'].includes(v)?'alpha':['beta','베타','b','贝塔','贝塔型'].includes(v)?'beta':['omega','오메가','o','欧米伽','欧米茄','奥米伽'].includes(v)?'omega':'unknown';}
 export function inferExplicit(text){
@@ -191,7 +209,9 @@ export function cycleForecast(p, time, seed=''){
  return result;
 }
 export function ovulationHour(p,time){
- if(Number.isFinite(p.cycle.ovulationHour))return p.cycle.ovulationHour;
+ // A recorded ovulation applies to its own cycle only; later cycles use the regular calculation.
+ const span=p.cycle.enabled&&p.cycle.intervalHours>0?p.cycle.intervalHours:28*24;
+ if(Number.isFinite(p.cycle.ovulationHour)&&time<p.cycle.ovulationHour+span/2)return p.cycle.ovulationHour;
  if(p.secondary==='omega' && p.cycle.enabled){
   const c=p.cycle;
   const k=Math.round((time-(c.anchorHour+c.activeHours/2))/c.intervalHours);
@@ -232,12 +252,14 @@ export function activeContraceptionFactor(state,gestator,time=state.clockHours){
  return p.medication.some(m=>m.drug==='oral_contraceptive'&&m.mode==='normal'&&m.at<=time&&m.until>time)
   ? 1-effectiveness : 1;
 }
+/** 'ended' = an earlier pregnancy is over, so a new one is possible again. */
+const canConceive=p=>['none','ended'].includes(p.pregnancy.status);
 export function eventChance(state,event){
  if(pregnancyBlocked(state.config))return {p:0,reason:'pregnancy_disabled'};
  const g=state.people[event.gestator],d=state.people[event.donor];
  if(!g||!d||!areCompatible(d,g)||event.penetration!==true||event.deposition!==true)return {p:0,reason:'gate_failed'};
  if(nonReproductiveDeposition(event.evidence))return {p:0,reason:'non_reproductive_route'};
- if(g.pregnancy.status!=='none')return {p:0,reason:'already_pregnant'};
+ if(!canConceive(g))return {p:0,reason:'already_pregnant'};
  const ov=ovulationHour(g,state.clockHours);
  const offset=Number.isFinite(ov)?state.clockHours-ov:NaN;
  const base=rangeProbability(offset,state.config);
@@ -353,7 +375,10 @@ function updateWindow(state,gestator,ovulation){
  w.total=CLAMP(chance,0,state.config.windowCap??.85);
  const p=state.people[gestator];
  const passed=state.clockHours>=Math.max(...w.exposures.map(e=>e.t+72),-Infinity);
- if(p.pregnancy.status==='none'&&w.roll<w.total && passed){
+ // Exposures from before the last delivery/end belong to that earlier pregnancy.
+ const fresh=!Number.isFinite(p.pregnancy.closedAt)||w.exposures.some(x=>x.t>=p.pregnancy.closedAt);
+ if(canConceive(p)&&fresh&&w.roll<w.total && passed){
+   if(p.pregnancy.status==='ended')p.awareness.pregnancy='unaware';
    let rolling=0,early=w.exposures.at(-1)?.t??state.clockHours,donor=w.exposures.at(-1)?.donor??null;
    for(const exposure of w.exposures){rolling=1-(1-rolling)*(1-CLAMP(exposure.p*exposure.emergencyFactor,0,1));if(w.roll<CLAMP(rolling,0,state.config.windowCap??.85)){early=exposure.t;donor=exposure.donor??null;break;}}
    const candidateDonors=[...new Set(w.exposures.map(x=>x.donor).filter(Boolean))];
@@ -492,11 +517,11 @@ export function applyEvent(state,input){
  case 'delivery':{
   if(pregnancyBlocked(state.config))break;
   if(p&&p.pregnancy.status!=='none'){
-   p.pregnancy.status='postpartum';p.pregnancy.deliveryAt=state.clockHours;
+   p.pregnancy.status='postpartum';p.pregnancy.deliveryAt=state.clockHours;p.pregnancy.closedAt=state.clockHours;
    p.cycle.anchorHour=state.clockHours+pickInt(state.seed,`recover:${e.id}`,28,42)*24;
   }break;
  }
- case 'pregnancy_end':if(p&&!pregnancyBlocked(state.config)){p.pregnancy.status='ended';p.cycle.anchorHour=state.clockHours+pickInt(state.seed,`recover:${e.id}`,28,42)*24;}break;
+ case 'pregnancy_end':if(p&&!pregnancyBlocked(state.config)&&!canConceive(p)){p.pregnancy.status='ended';p.pregnancy.closedAt=state.clockHours;p.cycle.anchorHour=state.clockHours+pickInt(state.seed,`recover:${e.id}`,28,42)*24;}break;
  case 'vital_observation':if(p){
    const cond=Object.hasOwn(CONDITION_OBSERVATIONS,e.condition)?e.condition:null;
    const pher=Object.hasOwn(PHEROMONE_OBSERVATIONS,e.emission)?e.emission:null;

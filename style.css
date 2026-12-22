@@ -11,6 +11,8 @@
 #abop-panel[data-theme=light]{--ab-bg:#fbf9fb;--ab-main:#fbf9fb;--ab-card:#ffffff;--ab-raised:#f5eff5;--ab-control:#ffffff;--ab-nav:#ffffff;--ab-titlebar:#ffffff;--ab-text:#251c2b;--ab-heading:#1c1421;--ab-muted:#74687b;--ab-secondary:#5e5265;--ab-line:#e3d9e4;--ab-soft-line:#efe8ef;--ab-mint:#12907b;--ab-lilac:#d43c72;--ab-pink:#d43c72;--ab-rose:#d43c72;--ab-amber:#b86d17;--ab-on-rose:#ffffff;--ab-on-mint:#ffffff;--ab-button:#ffffff;--ab-button-hover:#f5eff5;--ab-ring:#12907b;--ab-footer:#ffffff;--ab-shadow:rgba(70,40,70,.18);--ab-meter-bg:#efe8ef;--ab-tag-bg:#f5eff5;--ab-grid:#f3edf3;background:rgba(40,25,45,.35)}
 #abop-panel.abop-visible{display:flex}
 #abop-panel *,#abop-panel *::before,#abop-panel *::after{box-sizing:border-box}
+/* SillyTavern colours <small> with its own body colour, unreadable when the panel and the host theme differ in brightness. */
+#abop-panel small{color:inherit}
 #abop-panel button,#abop-panel input,#abop-panel select,#abop-panel textarea{font:inherit;color:inherit}
 #abop-panel input,#abop-panel textarea,#abop-panel select{accent-color:var(--ab-mint)}
 #abop-panel button{cursor:pointer}
